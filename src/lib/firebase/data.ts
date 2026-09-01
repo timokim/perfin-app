@@ -38,7 +38,10 @@ import {
   type NormalizedRow,
   type Transaction,
 } from "@/lib/types";
-import { fingerprintRow } from "@/lib/csv/normalize";
+import {
+  existingTransactionFingerprints,
+  fingerprintRow,
+} from "@/lib/csv/normalize";
 
 function parseBudgetConfig(data: Record<string, unknown>): BudgetConfig {
   return {
@@ -374,7 +377,18 @@ async function existingFingerprints(
     where("accountId", "==", accountId),
   );
   const snap = await getDocs(q);
-  return new Set(snap.docs.map((d) => d.data().fingerprint as string));
+  const transactions = snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      date: tsToDate(data.date),
+      description: data.description as string,
+      income: Number(data.income) || 0,
+      expense: Number(data.expense) || 0,
+      accountId: data.accountId as string,
+      fingerprint: data.fingerprint as string | undefined,
+    };
+  });
+  return existingTransactionFingerprints(transactions, accountId);
 }
 
 export async function createManualTransaction(

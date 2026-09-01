@@ -12,8 +12,38 @@ import {
   updateTransactionNote,
 } from "@/lib/firebase/data";
 import { formatDate, formatMoney } from "@/lib/format";
+import {
+  suggestCategoryForDescription,
+} from "@/lib/categorize/suggest";
 import { CategoryPicker } from "@/components/CategoryPicker";
-import { Trash2 } from "lucide-react";
+import { Sparkles, Trash2 } from "lucide-react";
+
+function CategorySuggestionButton({
+  categoryName,
+  confidence,
+  matchCount,
+  busy,
+  onAccept,
+}: {
+  categoryName: string;
+  confidence: number;
+  matchCount: number;
+  busy: boolean;
+  onAccept: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="inline-flex max-w-[11rem] items-center gap-1.5 rounded-lg border border-amber/40 bg-amber/10 px-2 py-1.5 text-left text-xs font-semibold text-navy transition hover:bg-amber/20 disabled:opacity-50"
+      disabled={busy}
+      onClick={onAccept}
+      title={`${Math.round(confidence * 100)}% of ${matchCount} similar past transaction${matchCount === 1 ? "" : "s"} used ${categoryName}`}
+    >
+      <Sparkles size={13} className="shrink-0 text-amber" />
+      <span className="truncate">{categoryName}</span>
+    </button>
+  );
+}
 
 function NoteEditor({
   value,
@@ -99,6 +129,59 @@ function TransactionsInner() {
     () => new Map(activeAccounts.map((a) => [a.id, a])),
     [activeAccounts],
   );
+
+  const categoryMap = useMemo(
+    () => new Map(activeCategories.map((c) => [c.id, c])),
+    [activeCategories],
+  );
+
+  const suggestionById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof suggestCategoryForDescription>>();
+    for (const t of filtered) {
+      const suggestion = suggestCategoryForDescription(
+        t.description,
+        transactions,
+        t.id,
+      );
+      if (suggestion) map.set(t.id, suggestion);
+    }
+    return map;
+  }, [filtered, transactions]);
+
+  const summary = useMemo(() => {
+    if (filtered.length === 0) {
+      return {
+        income: 0,
+        expense: 0,
+        accountCount: 0,
+        categoryCount: 0,
+        oldest: null as Date | null,
+        latest: null as Date | null,
+      };
+    }
+    let income = 0;
+    let expense = 0;
+    const accounts = new Set<string>();
+    const categories = new Set<string>();
+    let oldest = filtered[0]!.date;
+    let latest = filtered[0]!.date;
+    for (const t of filtered) {
+      income += t.income;
+      expense += t.expense;
+      accounts.add(t.accountId);
+      if (t.categoryId) categories.add(t.categoryId);
+      if (t.date < oldest) oldest = t.date;
+      if (t.date > latest) latest = t.date;
+    }
+    return {
+      income,
+      expense,
+      accountCount: accounts.size,
+      categoryCount: categories.size,
+      oldest,
+      latest,
+    };
+  }, [filtered]);
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -282,7 +365,7 @@ function TransactionsInner() {
 
       <div className="overflow-hidden rounded-2xl border border-line bg-white animate-rise stagger-2">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[52rem] text-left text-sm">
+          <table className="w-full min-w-[58rem] text-left text-sm">
             <thead className="bg-navy text-white">
               <tr>
                 <th className="px-3 py-3">
@@ -302,21 +385,77 @@ function TransactionsInner() {
                 <th className="px-3 py-3 font-semibold text-right">Income</th>
                 <th className="px-3 py-3 font-semibold text-right">Expense</th>
                 <th className="px-3 py-3 font-semibold">Category</th>
+                <th className="px-3 py-3 font-semibold">Suggest</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 && (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-4 py-12 text-center text-ink-muted"
                   >
                     No transactions match. Import a CSV or clear filters.
                   </td>
                 </tr>
               )}
+              {filtered.length > 0 && (
+                <tr className="border-b-2 border-amber/50 bg-gradient-to-r from-amber/15 via-amber/5 to-transparent">
+                  <td className="px-3 py-3" />
+                  <td
+                    colSpan={2}
+                    className="px-3 py-3 align-middle text-xs font-semibold uppercase tracking-wide text-navy"
+                  >
+                    Summary · {filtered.length} transaction
+                    {filtered.length === 1 ? "" : "s"}
+                  </td>
+                  <td className="px-3 py-3 align-middle text-sm text-ink">
+                    <span className="font-semibold text-navy">
+                      {summary.accountCount}
+                    </span>{" "}
+                    account{summary.accountCount === 1 ? "" : "s"}
+                    <span className="mx-2 text-ink-muted">·</span>
+                    <span className="font-semibold text-navy">
+                      {summary.categoryCount}
+                    </span>{" "}
+                    categor{summary.categoryCount === 1 ? "y" : "ies"}
+                  </td>
+                  <td className="px-3 py-3 text-right tabular-nums font-semibold text-success align-middle">
+                    {formatMoney(summary.income)}
+                  </td>
+                  <td className="px-3 py-3 text-right tabular-nums font-semibold text-navy align-middle">
+                    {formatMoney(summary.expense)}
+                  </td>
+                  <td
+                    colSpan={2}
+                    className="px-3 py-3 align-middle text-sm text-ink-muted"
+                  >
+                    {summary.oldest && summary.latest ? (
+                      <>
+                        <span className="font-semibold text-navy">
+                          {formatDate(summary.oldest)}
+                        </span>
+                        {" → "}
+                        <span className="font-semibold text-navy">
+                          {formatDate(summary.latest)}
+                        </span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              )}
               {filtered.map((t, index) => {
                 const account = accountMap.get(t.accountId);
+                const suggestion = suggestionById.get(t.id);
+                const suggestedCategory = suggestion
+                  ? categoryMap.get(suggestion.categoryId)
+                  : null;
+                const showSuggestion =
+                  suggestion &&
+                  suggestedCategory &&
+                  t.categoryId !== suggestion.categoryId;
                 return (
                   <tr
                     key={t.id}
@@ -370,6 +509,21 @@ function TransactionsInner() {
                         value={t.categoryId}
                         onChange={(id) => void assignOne(t.id, id)}
                       />
+                    </td>
+                    <td className="px-3 py-2.5 min-w-[9rem] align-top">
+                      {showSuggestion ? (
+                        <CategorySuggestionButton
+                          categoryName={suggestedCategory.name}
+                          confidence={suggestion.confidence}
+                          matchCount={suggestion.matchCount}
+                          busy={busy}
+                          onAccept={() =>
+                            void assignOne(t.id, suggestion.categoryId)
+                          }
+                        />
+                      ) : (
+                        <span className="text-xs text-ink-muted">—</span>
+                      )}
                     </td>
                   </tr>
                 );

@@ -88,14 +88,69 @@ export function normalizeRow(
   return { date, description, income, expense };
 }
 
+/** Calendar date in the user's local timezone — avoids UTC day shifts from toISOString(). */
+export function localDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function normalizeDescription(description: string): string {
+  return description.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
 export function fingerprintRow(
   row: NormalizedRow,
   accountId: string,
 ): string {
-  const day = row.date.toISOString().slice(0, 10);
+  const day = localDateKey(row.date);
   const amount = (row.income - row.expense).toFixed(2);
-  const desc = row.description.toLowerCase().replace(/\s+/g, " ").trim();
+  const desc = normalizeDescription(row.description);
   return `${day}|${amount}|${desc}|${accountId}`;
+}
+
+/** Recompute a fingerprint from persisted transaction fields (preferred for duplicate checks). */
+export function fingerprintFromStored(
+  tx: {
+    date: Date;
+    description: string;
+    income: number;
+    expense: number;
+    accountId: string;
+    fingerprint?: string;
+  },
+): string {
+  return fingerprintRow(
+    {
+      date: tx.date,
+      description: tx.description,
+      income: tx.income,
+      expense: tx.expense,
+    },
+    tx.accountId,
+  );
+}
+
+export function existingTransactionFingerprints(
+  transactions: Array<{
+    date: Date;
+    description: string;
+    income: number;
+    expense: number;
+    accountId: string;
+    fingerprint?: string;
+  }>,
+  accountId: string,
+): Set<string> {
+  const set = new Set<string>();
+  for (const t of transactions) {
+    if (t.accountId !== accountId) continue;
+    set.add(fingerprintFromStored(t));
+    // Keep legacy stored value as fallback for rows imported before normalization tweaks.
+    if (t.fingerprint) set.add(t.fingerprint);
+  }
+  return set;
 }
 
 export function normalizeRows(

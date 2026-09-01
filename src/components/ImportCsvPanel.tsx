@@ -6,7 +6,11 @@ import { useAuth } from "@/lib/auth-context";
 import { useData } from "@/lib/data-context";
 import { parseCsvFile } from "@/lib/csv/parse";
 import { inferColumnMapping } from "@/lib/csv/infer";
-import { fingerprintRow, normalizeRow } from "@/lib/csv/normalize";
+import {
+  existingTransactionFingerprints,
+  fingerprintRow,
+  normalizeRow,
+} from "@/lib/csv/normalize";
 import { importTransactions } from "@/lib/firebase/data";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { AmountMode, ColumnMapping, NormalizedRow } from "@/lib/types";
@@ -64,14 +68,13 @@ export function ImportCsvPanel() {
     skipped: number;
   } | null>(null);
 
-  const existingFingerprints = useMemo(() => {
-    if (!accountId) return new Set<string>();
-    return new Set(
-      transactions
-        .filter((t) => t.accountId === accountId)
-        .map((t) => t.fingerprint),
-    );
-  }, [transactions, accountId]);
+  const existingFingerprints = useMemo(
+    () =>
+      accountId
+        ? existingTransactionFingerprints(transactions, accountId)
+        : new Set<string>(),
+    [transactions, accountId],
+  );
 
   const allNormalized = useMemo((): PreviewRow[] => {
     if (!mapping) return [];
