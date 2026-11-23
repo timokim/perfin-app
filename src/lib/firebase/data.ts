@@ -343,6 +343,23 @@ export async function bulkUpdateTransactionCategory(
   await batch.commit();
 }
 
+/** Restore mixed previous category values (used by undo). */
+export async function restoreTransactionCategories(
+  uid: string,
+  updates: { id: string; categoryId: string | null }[],
+): Promise<void> {
+  if (updates.length === 0) return;
+  const db = getClientDb();
+  const CHUNK = 400;
+  for (let i = 0; i < updates.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const { id, categoryId } of updates.slice(i, i + CHUNK)) {
+      batch.update(doc(db, transactionsCol(uid), id), { categoryId });
+    }
+    await batch.commit();
+  }
+}
+
 export async function deleteTransaction(
   uid: string,
   id: string,
@@ -362,6 +379,34 @@ export async function deleteTransactions(
     const batch = writeBatch(db);
     for (const id of ids.slice(i, i + CHUNK)) {
       batch.delete(doc(db, transactionsCol(uid), id));
+    }
+    await batch.commit();
+  }
+}
+
+/** Re-create deleted transactions with their original document IDs. */
+export async function restoreTransactions(
+  uid: string,
+  transactions: Transaction[],
+): Promise<void> {
+  if (transactions.length === 0) return;
+  const db = getClientDb();
+  const CHUNK = 400;
+  for (let i = 0; i < transactions.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const t of transactions.slice(i, i + CHUNK)) {
+      batch.set(doc(db, transactionsCol(uid), t.id), {
+        date: Timestamp.fromDate(t.date),
+        description: t.description,
+        note: t.note ?? "",
+        income: t.income,
+        expense: t.expense,
+        accountId: t.accountId,
+        categoryId: t.categoryId,
+        importId: t.importId,
+        fingerprint: t.fingerprint,
+        createdAt: Timestamp.fromDate(t.createdAt),
+      });
     }
     await batch.commit();
   }
@@ -441,7 +486,7 @@ export async function importTransactions(
     mapping: ColumnMapping;
     rows: NormalizedRow[];
   },
-): Promise<ImportRecord> {
+): Promise<ImportRecord & { importedIds: string[] }> {
   const db = getClientDb();
   const existing = await existingFingerprints(uid, input.accountId);
   const importRef = doc(collection(db, importsCol(uid)));
@@ -449,6 +494,7 @@ export async function importTransactions(
   let importedCount = 0;
   let skippedCount = 0;
   const seen = new Set<string>();
+  const importedIds: string[] = [];
 
   // Firestore batches max 500 ops; reserve 1 for import doc
   const CHUNK = 400;
@@ -482,6 +528,7 @@ export async function importTransactions(
       fingerprint: fp,
       createdAt: Timestamp.now(),
     });
+    importedIds.push(txRef.id);
     importedCount += 1;
     ops += 1;
     if (ops >= CHUNK) await flush();
@@ -508,5 +555,6 @@ export async function importTransactions(
     importedCount,
     skippedCount,
     createdAt: new Date(),
+    importedIds,
   };
 }

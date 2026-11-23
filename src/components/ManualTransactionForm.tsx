@@ -10,7 +10,12 @@ import {
   startOfDay,
   toDateInputValue,
 } from "@/lib/format";
-import { ACCOUNT_TYPE_LABELS, isSpecialCategoryName } from "@/lib/types";
+import {
+  ACCOUNT_TYPE_LABELS,
+  isSpecialCategoryName,
+  isSystemCategory,
+  sortCategoriesForPicker,
+} from "@/lib/types";
 import { CheckCircle2 } from "lucide-react";
 
 type Kind = "expense" | "income";
@@ -31,8 +36,10 @@ export function ManualTransactionForm() {
 
   const categoryOptions = useMemo(
     () =>
-      activeCategories.filter(
-        (c) => !isSpecialCategoryName(c.name, "ignore"),
+      sortCategoriesForPicker(
+        activeCategories.filter(
+          (c) => !isSpecialCategoryName(c.name, "ignore"),
+        ),
       ),
     [activeCategories],
   );
@@ -234,7 +241,15 @@ export function ManualTransactionForm() {
           >
             <option value="">Uncategorized</option>
             {categoryOptions.map((c) => (
-              <option key={c.id} value={c.id}>
+              <option
+                key={c.id}
+                value={c.id}
+                style={
+                  isSystemCategory(c)
+                    ? { color: "#1b3a4b", fontWeight: 600 }
+                    : undefined
+                }
+              >
                 {c.name}
               </option>
             ))}

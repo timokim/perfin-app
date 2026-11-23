@@ -1,4 +1,5 @@
 import {
+  DEFAULT_BUDGET_CONFIG,
   isSpecialCategoryName,
   type BudgetBucket,
   type BudgetConfig,
@@ -177,21 +178,23 @@ export function computeBudget(
   const remaining =
     grossIncome - obligationsOwedTotal - livingActual;
 
+  const savePct = config.savePct || DEFAULT_BUDGET_CONFIG.savePct;
+  const discretionaryPct = 1 - savePct;
+  const pctLabel = (pct: number) => `${Math.round(pct * 100)}%`;
   const splitDefs: {
     bucket: BudgetBucket;
     label: string;
     pct: number;
   }[] = [
-    { bucket: "save", label: "Savings (30%)", pct: config.savePct },
     {
-      bucket: "god_projects",
-      label: "God projects (5%)",
-      pct: config.godProjectsPct,
+      bucket: "save",
+      label: `Savings (${pctLabel(savePct)})`,
+      pct: savePct,
     },
     {
       bucket: "discretionary",
-      label: "Discretionary (65%)",
-      pct: config.discretionaryPct,
+      label: `Discretionary (${pctLabel(discretionaryPct)})`,
+      pct: discretionaryPct,
     },
   ];
 

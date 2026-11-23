@@ -105,7 +105,7 @@ export default function BudgetPage() {
             tone: budget.remaining >= 0 ? "text-success" : "text-danger",
           },
           {
-            label: "Discretionary (65%)",
+            label: "Discretionary (70%)",
             value: formatMoney(discretionary?.target ?? 0),
             tone: "text-navy",
           },
@@ -198,8 +198,8 @@ export default function BudgetPage() {
       <section className="surface rounded-2xl p-5 sm:p-6 animate-rise stagger-3">
         <h2 className="font-display text-xl text-navy">Of the remaining</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          After giving targets and living spend: 30% save, 5% God projects, 65%
-          free use. “Room left” is target minus actual categorized spend.
+          After giving targets and living spend: 30% save, 70% free use. “Room
+          left” is target minus actual categorized spend.
         </p>
         <div className="mt-5 overflow-x-auto">
           <table className="w-full min-w-[32rem] text-left text-sm">

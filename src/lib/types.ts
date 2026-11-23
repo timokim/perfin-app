@@ -50,8 +50,9 @@ export const DEFAULT_BUDGET_CONFIG: Omit<BudgetConfig, "updatedAt"> = {
   godGivingPct: 0.1,
   weeklyOffering: 20,
   savePct: 0.3,
-  godProjectsPct: 0.05,
-  discretionaryPct: 0.65,
+  /** Kept for Firestore compat; no longer used in the remaining split. */
+  godProjectsPct: 0,
+  discretionaryPct: 0.7,
   currency: "CAD",
 };
 
@@ -170,6 +171,28 @@ export function isSpecialCategoryName(
   kind: keyof typeof SPECIAL_CATEGORY_NAMES,
 ): boolean {
   return (name ?? "").trim().toLowerCase() === SPECIAL_CATEGORY_NAMES[kind];
+}
+
+/** Income / Ignore — built-in system categories. */
+export function isSystemCategory(category: { name: string }): boolean {
+  return (
+    isSpecialCategoryName(category.name, "income") ||
+    isSpecialCategoryName(category.name, "ignore")
+  );
+}
+
+/** System categories first (Income, then Ignore), then the rest A–Z. */
+export function sortCategoriesForPicker<T extends { name: string }>(
+  categories: T[],
+): T[] {
+  const rank = (c: T) => {
+    if (isSpecialCategoryName(c.name, "income")) return 0;
+    if (isSpecialCategoryName(c.name, "ignore")) return 1;
+    return 2;
+  };
+  return [...categories].sort(
+    (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name),
+  );
 }
 
 export function isBudgetBucket(value: unknown): value is BudgetBucket {

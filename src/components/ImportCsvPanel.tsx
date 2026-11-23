@@ -11,8 +11,9 @@ import {
   fingerprintRow,
   normalizeRow,
 } from "@/lib/csv/normalize";
-import { importTransactions } from "@/lib/firebase/data";
+import { deleteTransactions, importTransactions } from "@/lib/firebase/data";
 import { formatDate, formatMoney } from "@/lib/format";
+import { useUndo } from "@/lib/undo-context";
 import type { AmountMode, ColumnMapping, NormalizedRow } from "@/lib/types";
 import { CheckCircle2, FileSpreadsheet, Upload, X } from "lucide-react";
 
@@ -52,6 +53,7 @@ const AMOUNT_MODE_LABELS: Record<AmountMode, string> = {
 export function ImportCsvPanel() {
   const { user } = useAuth();
   const { activeAccounts, transactions } = useData();
+  const { showUndo } = useUndo();
   const [step, setStep] = useState<Step>("upload");
   const [filenames, setFilenames] = useState<string[]>([]);
   const [headers, setHeaders] = useState<string[]>([]);
@@ -223,6 +225,14 @@ export function ImportCsvPanel() {
           duplicateInFileCount,
       });
       setStep("done");
+      if (record.importedIds.length > 0) {
+        const ids = record.importedIds;
+        showUndo({
+          message: `Imported ${ids.length} transaction${ids.length === 1 ? "" : "s"}`,
+          durationMs: 12_000,
+          onUndo: () => deleteTransactions(user.uid, ids),
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Import failed");
     } finally {

@@ -8,6 +8,8 @@ import { useData } from "@/lib/data-context";
 import {
   bulkUpdateTransactionCategory,
   deleteTransactions,
+  restoreTransactionCategories,
+  restoreTransactions,
   updateTransactionCategory,
   updateTransactionNote,
 } from "@/lib/firebase/data";
@@ -15,7 +17,12 @@ import { formatDate, formatMoney } from "@/lib/format";
 import {
   suggestCategoryForDescription,
 } from "@/lib/categorize/suggest";
+import { useUndo } from "@/lib/undo-context";
 import { CategoryPicker } from "@/components/CategoryPicker";
+import {
+  isSystemCategory,
+  sortCategoriesForPicker,
+} from "@/lib/types";
 import { Sparkles, Trash2 } from "lucide-react";
 
 function CategorySuggestionButton({
@@ -87,6 +94,7 @@ function NoteEditor({
 function TransactionsInner() {
   const { user } = useAuth();
   const { transactions, activeAccounts, activeCategories, loading } = useData();
+  const { showUndo } = useUndo();
   const searchParams = useSearchParams();
   const [uncategorizedOnly, setUncategorizedOnly] = useState(
     searchParams.get("uncategorized") === "1",
@@ -132,6 +140,11 @@ function TransactionsInner() {
 
   const categoryMap = useMemo(
     () => new Map(activeCategories.map((c) => [c.id, c])),
+    [activeCategories],
+  );
+
+  const pickerCategories = useMemo(
+    () => sortCategoriesForPicker(activeCategories),
     [activeCategories],
   );
 
@@ -202,7 +215,19 @@ function TransactionsInner() {
 
   async function assignOne(id: string, categoryId: string | null) {
     if (!user) return;
+    const prev = transactions.find((t) => t.id === id);
+    if (!prev) return;
+    if (prev.categoryId === categoryId) return;
+    const previousCategoryId = prev.categoryId;
     await updateTransactionCategory(user.uid, id, categoryId);
+    const nextName = categoryId
+      ? (categoryMap.get(categoryId)?.name ?? "category")
+      : "Uncategorized";
+    showUndo({
+      message: `Categorized as ${nextName}`,
+      onUndo: () =>
+        updateTransactionCategory(user.uid, id, previousCategoryId),
+    });
   }
 
   async function saveNote(id: string, note: string) {
@@ -215,13 +240,21 @@ function TransactionsInner() {
     setBusy(true);
     try {
       const categoryId = bulkCategory === "" ? null : bulkCategory;
-      await bulkUpdateTransactionCategory(
-        user.uid,
-        Array.from(selected),
-        categoryId,
-      );
+      const ids = Array.from(selected);
+      const previous = ids.map((id) => {
+        const t = transactions.find((tx) => tx.id === id);
+        return { id, categoryId: t?.categoryId ?? null };
+      });
+      await bulkUpdateTransactionCategory(user.uid, ids, categoryId);
       setSelected(new Set());
       setBulkCategory("");
+      const nextName = categoryId
+        ? (categoryMap.get(categoryId)?.name ?? "category")
+        : "Uncategorized";
+      showUndo({
+        message: `Categorized ${ids.length} transaction${ids.length === 1 ? "" : "s"} as ${nextName}`,
+        onUndo: () => restoreTransactionCategories(user.uid, previous),
+      });
     } finally {
       setBusy(false);
     }
@@ -232,15 +265,21 @@ function TransactionsInner() {
     const count = selected.size;
     if (
       !window.confirm(
-        `Delete ${count} transaction${count === 1 ? "" : "s"}? This cannot be undone.`,
+        `Delete ${count} transaction${count === 1 ? "" : "s"}? You can undo for a few seconds afterward.`,
       )
     ) {
       return;
     }
     setBusy(true);
     try {
-      await deleteTransactions(user.uid, Array.from(selected));
+      const ids = Array.from(selected);
+      const snapshot = transactions.filter((t) => ids.includes(t.id));
+      await deleteTransactions(user.uid, ids);
       setSelected(new Set());
+      showUndo({
+        message: `Deleted ${snapshot.length} transaction${snapshot.length === 1 ? "" : "s"}`,
+        onUndo: () => restoreTransactions(user.uid, snapshot),
+      });
     } finally {
       setBusy(false);
     }
@@ -302,8 +341,16 @@ function TransactionsInner() {
           >
             <option value="">All</option>
             <option value="none">Uncategorized</option>
-            {activeCategories.map((c) => (
-              <option key={c.id} value={c.id}>
+            {pickerCategories.map((c) => (
+              <option
+                key={c.id}
+                value={c.id}
+                style={
+                  isSystemCategory(c)
+                    ? { color: "#1b3a4b", fontWeight: 600 }
+                    : undefined
+                }
+              >
                 {c.name}
               </option>
             ))}
@@ -330,8 +377,16 @@ function TransactionsInner() {
             onChange={(e) => setBulkCategory(e.target.value)}
           >
             <option value="">Uncategorized</option>
-            {activeCategories.map((c) => (
-              <option key={c.id} value={c.id}>
+            {pickerCategories.map((c) => (
+              <option
+                key={c.id}
+                value={c.id}
+                style={
+                  isSystemCategory(c)
+                    ? { color: "#1b3a4b", fontWeight: 600 }
+                    : undefined
+                }
+              >
                 {c.name}
               </option>
             ))}
