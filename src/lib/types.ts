@@ -1,5 +1,40 @@
 export type AccountType = "checking" | "credit" | "savings" | "other";
 
+export type AssetCurrency = "CAD" | "USD";
+
+export interface AssetAccount {
+  id: string;
+  name: string;
+  currency: AssetCurrency;
+  /** Excluded from the “Minus RRSP” totals when true. */
+  isRrsp: boolean;
+  /** Working balances — edited live; snapshots copy these. */
+  total: number;
+  liquid: number;
+  archived?: boolean;
+  createdAt: Date;
+}
+
+export interface AssetSnapshotEntry {
+  accountId: string;
+  name: string;
+  currency: AssetCurrency;
+  isRrsp: boolean;
+  total: number;
+  liquid: number;
+}
+
+/** One complete checkpoint of all asset balances for a calendar day. */
+export interface AssetSnapshot {
+  id: string;
+  /** YYYY-MM-DD in local calendar. */
+  asOfDate: string;
+  usdCadRate: number;
+  entries: AssetSnapshotEntry[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export type BudgetBucket =
   | "tithe"
   | "parents"

@@ -18,6 +18,8 @@ import {
 import { getClientDb } from "./client";
 import {
   accountsCol,
+  assetAccountsCol,
+  assetSnapshotsCol,
   budgetSettingsDoc,
   categoriesCol,
   importsCol,
@@ -30,6 +32,10 @@ import {
   isBudgetBucket,
   type Account,
   type AccountType,
+  type AssetAccount,
+  type AssetCurrency,
+  type AssetSnapshot,
+  type AssetSnapshotEntry,
   type BudgetBucket,
   type BudgetConfig,
   type Category,
@@ -565,4 +571,176 @@ export async function importTransactions(
     createdAt: new Date(),
     importedIds,
   };
+}
+
+function parseAssetSnapshot(id: string, data: Record<string, unknown>): AssetSnapshot {
+  const rawEntries = Array.isArray(data.entries) ? data.entries : [];
+  const entries: AssetSnapshotEntry[] = rawEntries.map((raw) => {
+    const e = (raw ?? {}) as Record<string, unknown>;
+    const currency: AssetCurrency = e.currency === "USD" ? "USD" : "CAD";
+    return {
+      accountId: String(e.accountId ?? ""),
+      name: String(e.name ?? ""),
+      currency,
+      isRrsp: Boolean(e.isRrsp),
+      total: Number(e.total) || 0,
+      liquid: Number(e.liquid) || 0,
+    };
+  });
+  return {
+    id,
+    asOfDate: String(data.asOfDate ?? ""),
+    usdCadRate: Number(data.usdCadRate) || 0,
+    entries,
+    createdAt: tsToDate(data.createdAt),
+    updatedAt: tsToDate(data.updatedAt ?? data.createdAt),
+  };
+}
+
+export function listenAssetAccounts(
+  uid: string,
+  cb: (accounts: AssetAccount[]) => void,
+): Unsubscribe {
+  const db = getClientDb();
+  const q = query(collection(db, assetAccountsCol(uid)), orderBy("name"));
+  return onSnapshot(q, (snap) => {
+    const accounts: AssetAccount[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        name: data.name as string,
+        currency: data.currency === "USD" ? "USD" : "CAD",
+        isRrsp: Boolean(data.isRrsp),
+        total: Number(data.total) || 0,
+        liquid: Number(data.liquid) || 0,
+        archived: Boolean(data.archived),
+        createdAt: tsToDate(data.createdAt),
+      };
+    });
+    cb(accounts);
+  });
+}
+
+export function listenAssetSnapshots(
+  uid: string,
+  cb: (snapshots: AssetSnapshot[]) => void,
+): Unsubscribe {
+  const db = getClientDb();
+  const q = query(
+    collection(db, assetSnapshotsCol(uid)),
+    orderBy("asOfDate", "desc"),
+  );
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => parseAssetSnapshot(d.id, d.data())));
+  });
+}
+
+export async function createAssetAccount(
+  uid: string,
+  input: {
+    name: string;
+    currency: AssetCurrency;
+    isRrsp?: boolean;
+    total?: number;
+    liquid?: number;
+  },
+): Promise<string> {
+  const db = getClientDb();
+  const ref = await addDoc(collection(db, assetAccountsCol(uid)), {
+    name: input.name.trim(),
+    currency: input.currency,
+    isRrsp: Boolean(input.isRrsp),
+    total: Number(input.total) || 0,
+    liquid: Number(input.liquid) || 0,
+    archived: false,
+    createdAt: Timestamp.now(),
+  });
+  return ref.id;
+}
+
+export async function updateAssetAccount(
+  uid: string,
+  id: string,
+  patch: Partial<
+    Pick<
+      AssetAccount,
+      "name" | "currency" | "isRrsp" | "total" | "liquid" | "archived"
+    >
+  >,
+): Promise<void> {
+  const db = getClientDb();
+  const cleaned: Record<string, unknown> = { ...patch };
+  if (typeof patch.name === "string") cleaned.name = patch.name.trim();
+  await updateDoc(doc(db, assetAccountsCol(uid), id), cleaned);
+}
+
+export async function deleteAssetAccount(
+  uid: string,
+  id: string,
+): Promise<void> {
+  const db = getClientDb();
+  await deleteDoc(doc(db, assetAccountsCol(uid), id));
+}
+
+/**
+ * Save a complete balance checkpoint for `asOfDate`.
+ * Replaces any existing snapshot on that date so the day always reflects
+ * the final state, not intermediate partial edits.
+ */
+export async function saveAssetSnapshot(
+  uid: string,
+  input: {
+    asOfDate: string;
+    usdCadRate: number;
+    entries: AssetSnapshotEntry[];
+  },
+): Promise<string> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate)) {
+    throw new Error("Snapshot date must be YYYY-MM-DD");
+  }
+  if (!(input.usdCadRate > 0)) {
+    throw new Error("A valid USD→CAD rate is required");
+  }
+
+  const db = getClientDb();
+  const existing = await getDocs(
+    query(
+      collection(db, assetSnapshotsCol(uid)),
+      where("asOfDate", "==", input.asOfDate),
+    ),
+  );
+
+  const payload = {
+    asOfDate: input.asOfDate,
+    usdCadRate: input.usdCadRate,
+    entries: input.entries.map((e) => ({
+      accountId: e.accountId,
+      name: e.name,
+      currency: e.currency,
+      isRrsp: e.isRrsp,
+      total: Number(e.total) || 0,
+      liquid: Number(e.liquid) || 0,
+    })),
+    updatedAt: Timestamp.now(),
+  };
+
+  if (!existing.empty) {
+    const ref = existing.docs[0]!;
+    await updateDoc(ref.ref, payload);
+    return ref.id;
+  }
+
+  const ref = await addDoc(collection(db, assetSnapshotsCol(uid)), {
+    ...payload,
+    createdAt: Timestamp.now(),
+  });
+  return ref.id;
+}
+
+export async function deleteAssetSnapshot(
+  uid: string,
+  id: string,
+): Promise<void> {
+  const db = getClientDb();
+  await deleteDoc(doc(db, assetSnapshotsCol(uid), id));
 }

@@ -25,3 +25,11 @@ export function settingsCol(uid: string) {
 export function budgetSettingsDoc(uid: string) {
   return `${settingsCol(uid)}/budget`;
 }
+
+export function assetAccountsCol(uid: string) {
+  return `users/${uid}/assetAccounts`;
+}
+
+export function assetSnapshotsCol(uid: string) {
+  return `users/${uid}/assetSnapshots`;
+}

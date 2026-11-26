@@ -10,12 +10,14 @@ import {
   Settings,
   LogOut,
   PiggyBank,
+  Landmark,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
 const NAV = [
   { href: "/app", label: "Dashboard", icon: LayoutDashboard },
   { href: "/app/budget", label: "Budget", icon: PiggyBank },
+  { href: "/app/assets", label: "Assets", icon: Landmark },
   { href: "/app/transactions", label: "Transactions", icon: ArrowLeftRight },
   { href: "/app/add", label: "Add", icon: Plus },
   { href: "/app/settings", label: "Settings", icon: Settings },
