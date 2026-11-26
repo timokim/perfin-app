@@ -17,6 +17,8 @@ export interface Account {
   name: string;
   type: AccountType;
   color: string;
+  /** Free-text notes (account number hints, purpose, etc.). */
+  note: string;
   archived?: boolean;
   createdAt: Date;
 }

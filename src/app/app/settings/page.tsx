@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useData } from "@/lib/data-context";
 import {
@@ -24,6 +24,50 @@ import {
 } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 import { Pencil, Plus, Trash2 } from "lucide-react";
+
+function AccountNoteEditor({
+  value,
+  disabled,
+  onSave,
+}: {
+  value: string;
+  disabled?: boolean;
+  onSave: (note: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  async function commit() {
+    const next = draft.trim();
+    if (next === value.trim()) {
+      setDraft(value);
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSave(next);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <textarea
+      className="input mt-2 min-h-[2.5rem] resize-y !py-2 text-xs text-ink-muted"
+      placeholder="Add a note for this account…"
+      rows={2}
+      value={draft}
+      disabled={disabled || saving}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => void commit()}
+      aria-label="Account note"
+    />
+  );
+}
 
 export default function SettingsPage() {
   const { user } = useAuth();
@@ -184,7 +228,7 @@ export default function SettingsPage() {
         <h2 className="font-display text-xl text-navy">Accounts</h2>
         <p className="mt-1 text-sm text-ink-muted">
           Chequing, credit cards, savings — whatever you import against. Each
-          account shows the date range of its imported transactions.
+          account shows its import date range and an optional free-text note.
         </p>
 
         <form
@@ -318,65 +362,76 @@ export default function SettingsPage() {
             return (
               <li
                 key={a.id}
-                className={`flex items-center gap-3 py-3 ${a.archived ? "opacity-50" : ""}`}
+                className={`py-3 ${a.archived ? "opacity-50" : ""}`}
               >
-                <span
-                  className="h-3 w-3 shrink-0 rounded-full"
-                  style={{ background: a.color }}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <p className="truncate font-semibold">{a.name}</p>
-                    {!range && !a.archived && (
-                      <span className="text-xs font-semibold text-amber">
-                        No imports yet
-                      </span>
-                    )}
+                <div className="flex items-center gap-3">
+                  <span
+                    className="h-3 w-3 shrink-0 rounded-full"
+                    style={{ background: a.color }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="truncate font-semibold">{a.name}</p>
+                      {!range && !a.archived && (
+                        <span className="text-xs font-semibold text-amber">
+                          No imports yet
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-ink-muted">
+                      {ACCOUNT_TYPE_LABELS[a.type]}
+                      {a.archived ? " · archived" : ""}
+                      {range
+                        ? range.oldest.getTime() === range.latest.getTime()
+                          ? ` · ${formatDate(range.oldest)}`
+                          : ` · ${formatDate(range.oldest)} – ${formatDate(range.latest)}`
+                        : a.archived
+                          ? " · no imports"
+                          : ""}
+                    </p>
                   </div>
-                  <p className="text-xs text-ink-muted">
-                    {ACCOUNT_TYPE_LABELS[a.type]}
-                    {a.archived ? " · archived" : ""}
-                    {range
-                      ? range.oldest.getTime() === range.latest.getTime()
-                        ? ` · ${formatDate(range.oldest)}`
-                        : ` · ${formatDate(range.oldest)} – ${formatDate(range.latest)}`
-                      : a.archived
-                        ? " · no imports"
-                        : ""}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost !px-2 !py-2"
-                  onClick={() => startEditAccount(a)}
-                  title="Edit account"
-                >
-                  <Pencil size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost !px-2 !py-2"
-                  onClick={() =>
-                    user &&
-                    updateAccount(user.uid, a.id, { archived: !a.archived })
-                  }
-                >
-                  {a.archived ? "Restore" : "Archive"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost !px-2 !py-2 text-danger"
-                  onClick={() => {
-                    if (
+                  <button
+                    type="button"
+                    className="btn btn-ghost !px-2 !py-2"
+                    onClick={() => startEditAccount(a)}
+                    title="Edit account"
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost !px-2 !py-2"
+                    onClick={() =>
                       user &&
-                      window.confirm(`Delete account “${a.name}”?`)
-                    ) {
-                      deleteAccount(user.uid, a.id);
+                      updateAccount(user.uid, a.id, { archived: !a.archived })
                     }
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
+                  >
+                    {a.archived ? "Restore" : "Archive"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost !px-2 !py-2 text-danger"
+                    onClick={() => {
+                      if (
+                        user &&
+                        window.confirm(`Delete account “${a.name}”?`)
+                      ) {
+                        deleteAccount(user.uid, a.id);
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+                <div className="pl-6">
+                  <AccountNoteEditor
+                    value={a.note}
+                    onSave={async (note) => {
+                      if (!user) return;
+                      await updateAccount(user.uid, a.id, { note });
+                    }}
+                  />
+                </div>
               </li>
             );
           })}

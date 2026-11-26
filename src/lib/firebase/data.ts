@@ -151,6 +151,7 @@ export function listenAccounts(
         name: data.name as string,
         type: data.type as AccountType,
         color: data.color as string,
+        note: typeof data.note === "string" ? data.note : "",
         archived: Boolean(data.archived),
         createdAt: tsToDate(data.createdAt),
       };
@@ -243,11 +244,14 @@ export function listenTransactions(
 
 export async function createAccount(
   uid: string,
-  input: { name: string; type: AccountType; color: string },
+  input: { name: string; type: AccountType; color: string; note?: string },
 ): Promise<string> {
   const db = getClientDb();
   const ref = await addDoc(collection(db, accountsCol(uid)), {
-    ...input,
+    name: input.name,
+    type: input.type,
+    color: input.color,
+    note: input.note?.trim() ?? "",
     archived: false,
     createdAt: Timestamp.now(),
   });
@@ -257,10 +261,14 @@ export async function createAccount(
 export async function updateAccount(
   uid: string,
   id: string,
-  patch: Partial<Pick<Account, "name" | "type" | "color" | "archived">>,
+  patch: Partial<Pick<Account, "name" | "type" | "color" | "note" | "archived">>,
 ): Promise<void> {
   const db = getClientDb();
-  await updateDoc(doc(db, accountsCol(uid), id), patch);
+  const cleaned: Record<string, unknown> = { ...patch };
+  if (typeof patch.note === "string") {
+    cleaned.note = patch.note.trim();
+  }
+  await updateDoc(doc(db, accountsCol(uid), id), cleaned);
 }
 
 export async function deleteAccount(uid: string, id: string): Promise<void> {
