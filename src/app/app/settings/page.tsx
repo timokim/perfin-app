@@ -57,10 +57,18 @@ export default function SettingsPage() {
     return ranges;
   }, [transactions]);
 
-  const sortedAccounts = useMemo(
-    () => [...accounts].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name)),
-    [accounts],
-  );
+  const sortedAccounts = useMemo(() => {
+    const latestMs = (id: string) =>
+      txnRangeByAccount.get(id)?.latest.getTime() ?? Number.NEGATIVE_INFINITY;
+    return [...accounts].sort((a, b) => {
+      // Active before archived, then most recently used first.
+      const byArchive = Number(a.archived) - Number(b.archived);
+      if (byArchive !== 0) return byArchive;
+      const byLatest = latestMs(b.id) - latestMs(a.id);
+      if (byLatest !== 0) return byLatest;
+      return a.name.localeCompare(b.name);
+    });
+  }, [accounts, txnRangeByAccount]);
   const sortedCategories = useMemo(
     () =>
       [...categories].sort(
