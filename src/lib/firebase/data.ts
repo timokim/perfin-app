@@ -158,12 +158,25 @@ export function listenAccounts(
         type: data.type as AccountType,
         color: data.color as string,
         note: typeof data.note === "string" ? data.note : "",
+        lastImportMapping: isColumnMapping(data.lastImportMapping)
+          ? data.lastImportMapping
+          : null,
         archived: Boolean(data.archived),
         createdAt: tsToDate(data.createdAt),
       };
     });
     cb(accounts);
   });
+}
+
+function isColumnMapping(value: unknown): value is ColumnMapping {
+  if (!value || typeof value !== "object") return false;
+  const m = value as Record<string, unknown>;
+  return (
+    typeof m.date === "string" &&
+    typeof m.description === "string" &&
+    typeof m.amountMode === "string"
+  );
 }
 
 export function listenCategories(
@@ -558,6 +571,11 @@ export async function importTransactions(
     createdAt: Timestamp.now(),
   });
   ops += 1;
+  // Remember mapping on the account so the next import can autofill columns.
+  batch.update(doc(db, accountsCol(uid), input.accountId), {
+    lastImportMapping: input.mapping,
+  });
+  ops += 1;
   await flush();
 
   return {
@@ -571,6 +589,34 @@ export async function importTransactions(
     createdAt: new Date(),
     importedIds,
   };
+}
+
+/** Latest stored mapping for an account (from prior import docs). */
+export async function getLatestImportMappingForAccount(
+  uid: string,
+  accountId: string,
+): Promise<ColumnMapping | null> {
+  const db = getClientDb();
+  const snap = await getDocs(
+    query(
+      collection(db, importsCol(uid)),
+      where("accountId", "==", accountId),
+    ),
+  );
+  if (snap.empty) return null;
+  const ranked = snap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        mapping: isColumnMapping(data.mapping) ? data.mapping : null,
+        createdAt: tsToDate(data.createdAt).getTime(),
+      };
+    })
+    .filter((x): x is { mapping: ColumnMapping; createdAt: number } =>
+      Boolean(x.mapping),
+    )
+    .sort((a, b) => b.createdAt - a.createdAt);
+  return ranked[0]?.mapping ?? null;
 }
 
 function parseAssetSnapshot(id: string, data: Record<string, unknown>): AssetSnapshot {

@@ -5,19 +5,26 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { useData } from "@/lib/data-context";
 import { parseCsvFile } from "@/lib/csv/parse";
-import { inferColumnMapping } from "@/lib/csv/infer";
+import {
+  resolveColumnMapping,
+  type MappingSource,
+} from "@/lib/csv/mapping";
 import {
   existingTransactionFingerprints,
   fingerprintRow,
   normalizeRow,
 } from "@/lib/csv/normalize";
-import { deleteTransactions, importTransactions } from "@/lib/firebase/data";
+import {
+  deleteTransactions,
+  getLatestImportMappingForAccount,
+  importTransactions,
+} from "@/lib/firebase/data";
 import { formatDate, formatMoney } from "@/lib/format";
 import { useUndo } from "@/lib/undo-context";
 import type { AmountMode, ColumnMapping, NormalizedRow } from "@/lib/types";
 import { CheckCircle2, FileSpreadsheet, Upload, X } from "lucide-react";
 
-type Step = "upload" | "map" | "preview" | "done";
+type Step = "account" | "upload" | "map" | "preview" | "done";
 
 type PreviewRow = NormalizedRow & {
   sourceIndex: number;
@@ -54,11 +61,14 @@ export function ImportCsvPanel() {
   const { user } = useAuth();
   const { activeAccounts, transactions } = useData();
   const { showUndo } = useUndo();
-  const [step, setStep] = useState<Step>("upload");
+  const [step, setStep] = useState<Step>("account");
   const [filenames, setFilenames] = useState<string[]>([]);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<SourceRow[]>([]);
   const [mapping, setMapping] = useState<ColumnMapping | null>(null);
+  const [mappingSource, setMappingSource] = useState<MappingSource | null>(
+    null,
+  );
   const [accountId, setAccountId] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +79,11 @@ export function ImportCsvPanel() {
     imported: number;
     skipped: number;
   } | null>(null);
+
+  const selectedAccount = useMemo(
+    () => activeAccounts.find((a) => a.id === accountId) ?? null,
+    [activeAccounts, accountId],
+  );
 
   const existingFingerprints = useMemo(
     () =>
@@ -82,7 +97,6 @@ export function ImportCsvPanel() {
     if (!mapping) return [];
     const out: PreviewRow[] = [];
     const seenInFile = new Set<string>();
-    // Fingerprints need an account; before one is chosen, treat rows as not-yet-imported.
     const accountKey = accountId || "__pending__";
     rows.forEach((row, sourceIndex) => {
       const { __sourceFile, ...cells } = row;
@@ -101,7 +115,6 @@ export function ImportCsvPanel() {
         duplicateInFile,
       });
     });
-    // Newest first (single or multi-file). Stable tie-break by source index.
     out.sort(
       (a, b) =>
         b.date.getTime() - a.date.getTime() || a.sourceIndex - b.sourceIndex,
@@ -131,65 +144,90 @@ export function ImportCsvPanel() {
     [included],
   );
 
-  const onFiles = useCallback(async (fileList: FileList | File[]) => {
-    setError(null);
-    const files = Array.from(fileList).filter(
-      (f) =>
-        f.name.toLowerCase().endsWith(".csv") ||
-        f.type === "text/csv" ||
-        f.type === "application/vnd.ms-excel" ||
-        f.type === "",
-    );
-    if (files.length === 0) {
-      setError("Choose one or more CSV files.");
-      return;
-    }
+  const resolvePreviousMapping = useCallback(
+    async (acctId: string): Promise<ColumnMapping | null> => {
+      const fromAccount = activeAccounts.find((a) => a.id === acctId)
+        ?.lastImportMapping;
+      if (fromAccount) return fromAccount;
+      if (!user) return null;
+      return getLatestImportMappingForAccount(user.uid, acctId);
+    },
+    [activeAccounts, user],
+  );
 
-    try {
-      const parsed = await Promise.all(
-        files.map(async (file) => {
-          const result = await parseCsvFile(file);
-          return { file, ...result };
-        }),
+  const onFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      if (!accountId) {
+        setError("Select an account first.");
+        return;
+      }
+      setError(null);
+      const files = Array.from(fileList).filter(
+        (f) =>
+          f.name.toLowerCase().endsWith(".csv") ||
+          f.type === "text/csv" ||
+          f.type === "application/vnd.ms-excel" ||
+          f.type === "",
       );
-
-      for (const item of parsed) {
-        if (!item.headers.length || !item.rows.length) {
-          throw new Error(`“${item.file.name}” looks empty. Check the file and try again.`);
-        }
+      if (files.length === 0) {
+        setError("Choose one or more CSV files.");
+        return;
       }
 
-      const base = parsed[0]!;
-      for (const item of parsed.slice(1)) {
-        if (!headersMatch(base.headers, item.headers)) {
-          throw new Error(
-            `“${item.file.name}” doesn’t match the columns in “${base.file.name}”. Multi-file import requires the same format/schema.`,
-          );
-        }
-      }
+      try {
+        const parsed = await Promise.all(
+          files.map(async (file) => {
+            const result = await parseCsvFile(file);
+            return { file, ...result };
+          }),
+        );
 
-      const merged: SourceRow[] = [];
-      for (const item of parsed) {
-        for (const row of item.rows) {
-          merged.push({ ...row, __sourceFile: item.file.name });
+        for (const item of parsed) {
+          if (!item.headers.length || !item.rows.length) {
+            throw new Error(
+              `“${item.file.name}” looks empty. Check the file and try again.`,
+            );
+          }
         }
-      }
 
-      const inferred = inferColumnMapping(
-        base.headers,
-        merged.map(({ __sourceFile: _, ...cells }) => cells),
-      );
-      setFilenames(parsed.map((p) => p.file.name));
-      setHeaders(base.headers);
-      setRows(merged);
-      setMapping(inferred);
-      setExcluded(new Set());
-      setNotes({});
-      setStep("map");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to read CSV");
-    }
-  }, []);
+        const base = parsed[0]!;
+        for (const item of parsed.slice(1)) {
+          if (!headersMatch(base.headers, item.headers)) {
+            throw new Error(
+              `“${item.file.name}” doesn’t match the columns in “${base.file.name}”. Multi-file import requires the same format/schema.`,
+            );
+          }
+        }
+
+        const merged: SourceRow[] = [];
+        for (const item of parsed) {
+          for (const row of item.rows) {
+            merged.push({ ...row, __sourceFile: item.file.name });
+          }
+        }
+
+        const cellsOnly = merged.map(({ __sourceFile: _, ...cells }) => cells);
+        const previous = await resolvePreviousMapping(accountId);
+        const resolved = resolveColumnMapping(
+          base.headers,
+          cellsOnly,
+          previous,
+        );
+
+        setFilenames(parsed.map((p) => p.file.name));
+        setHeaders(base.headers);
+        setRows(merged);
+        setMapping(resolved.mapping);
+        setMappingSource(resolved.source);
+        setExcluded(new Set());
+        setNotes({});
+        setStep("map");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to read CSV");
+      }
+    },
+    [accountId, resolvePreviousMapping],
+  );
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault();
@@ -240,17 +278,27 @@ export function ImportCsvPanel() {
     }
   }
 
-  function reset() {
-    setStep("upload");
+  function clearFiles() {
     setFilenames([]);
     setHeaders([]);
     setRows([]);
     setMapping(null);
-    setAccountId("");
+    setMappingSource(null);
     setResult(null);
     setError(null);
     setExcluded(new Set());
     setNotes({});
+  }
+
+  function reset() {
+    clearFiles();
+    setAccountId("");
+    setStep("account");
+  }
+
+  function importAnother() {
+    clearFiles();
+    setStep("upload");
   }
 
   function updateMapping<K extends keyof ColumnMapping>(
@@ -258,6 +306,7 @@ export function ImportCsvPanel() {
     value: ColumnMapping[K],
   ) {
     setMapping((m) => (m ? { ...m, [key]: value } : m));
+    setMappingSource(null);
   }
 
   function removeRow(sourceIndex: number) {
@@ -279,9 +328,9 @@ export function ImportCsvPanel() {
       <div>
         <h2 className="font-display text-xl text-navy">Import CSV</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Drop one or more bank exports with the same columns. Outlay infers
-          mapping, then you review rows before they’re saved. Duplicates are
-          skipped.
+          Pick the account first, then drop CSVs. Column mapping and amount
+          shape are autofilled from that account’s last import when possible —
+          you can still edit them.
         </p>
       </div>
 
@@ -303,49 +352,113 @@ export function ImportCsvPanel() {
         </p>
       )}
 
-      {step === "upload" && (
-        <div
-          className={`surface rounded-2xl border-2 border-dashed p-10 text-center transition animate-rise stagger-1 ${
-            dragOver
-              ? "border-amber bg-amber/5"
-              : "border-line hover:border-navy/40"
-          }`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragOver(true);
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={onDrop}
-        >
-          <Upload className="mx-auto text-navy" size={36} />
-          <p className="mt-4 font-semibold text-navy">
-            Drop CSVs here, or choose files
-          </p>
-          <p className="mt-1 text-sm text-ink-muted">
-            Select multiple files for the same account when they share the same
-            columns (e.g. monthly TD exports).
-          </p>
-          <label className="btn btn-amber mt-6 cursor-pointer">
-            <FileSpreadsheet size={16} />
-            Choose CSVs
-            <input
-              type="file"
-              accept=".csv,text/csv"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files?.length) void onFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
+      {activeAccounts.length > 0 && step === "account" && (
+        <div className="surface rounded-2xl p-5 sm:p-6 animate-rise">
+          <label className="label" htmlFor="import-account">
+            Account
           </label>
+          <select
+            id="import-account"
+            className="select mt-1 max-w-md"
+            value={accountId}
+            onChange={(e) => setAccountId(e.target.value)}
+          >
+            <option value="">Select account…</option>
+            {activeAccounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+                {a.lastImportMapping ? " · mapping saved" : ""}
+              </option>
+            ))}
+          </select>
+          <p className="mt-2 text-sm text-ink-muted">
+            {accountId && selectedAccount?.lastImportMapping
+              ? "This account has a saved CSV mapping from a previous import."
+              : accountId
+                ? "No saved mapping yet — columns will be inferred from the file (and saved after import)."
+                : "Choose which account these transactions belong to."}
+          </p>
+          <div className="mt-6">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!accountId}
+              onClick={() => setStep("upload")}
+            >
+              Continue to CSV upload
+            </button>
+          </div>
         </div>
       )}
 
-      {step === "map" && mapping && (
+      {step === "upload" && selectedAccount && (
+        <div className="space-y-4 animate-rise">
+          <div className="surface flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-4">
+            <p className="text-sm text-ink-muted">
+              Importing into{" "}
+              <span className="font-semibold text-navy">
+                {selectedAccount.name}
+              </span>
+            </p>
+            <button
+              type="button"
+              className="btn btn-ghost !py-2 text-sm"
+              onClick={() => {
+                clearFiles();
+                setStep("account");
+              }}
+            >
+              Change account
+            </button>
+          </div>
+          <div
+            className={`surface rounded-2xl border-2 border-dashed p-10 text-center transition ${
+              dragOver
+                ? "border-amber bg-amber/5"
+                : "border-line hover:border-navy/40"
+            }`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={onDrop}
+          >
+            <Upload className="mx-auto text-navy" size={36} />
+            <p className="mt-4 font-semibold text-navy">
+              Drop CSVs here, or choose files
+            </p>
+            <p className="mt-1 text-sm text-ink-muted">
+              Select multiple files when they share the same columns (e.g.
+              monthly TD exports).
+            </p>
+            <label className="btn btn-amber mt-6 cursor-pointer">
+              <FileSpreadsheet size={16} />
+              Choose CSVs
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) void onFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {step === "map" && mapping && selectedAccount && (
         <div className="space-y-6 animate-rise">
           <div className="surface rounded-2xl p-5 sm:p-6">
             <p className="text-sm text-ink-muted">
+              Account:{" "}
+              <span className="font-semibold text-navy">
+                {selectedAccount.name}
+              </span>
+              {" · "}
               {filenames.length === 1 ? "File" : "Files"}:{" "}
               <span className="font-semibold text-ink">
                 {formatFileList(filenames)}
@@ -357,6 +470,18 @@ export function ImportCsvPanel() {
               )}{" "}
               · {rows.length} rows combined
             </p>
+
+            {mappingSource === "previous" ? (
+              <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-success">
+                Autofilled from this account’s last import — adjust anything
+                that looks off.
+              </p>
+            ) : mappingSource === "inferred" ? (
+              <p className="mt-3 rounded-lg bg-amber/10 px-3 py-2 text-sm text-ink-muted">
+                No reusable prior mapping found — columns were inferred from
+                this file. Confirm before continuing.
+              </p>
+            ) : null}
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <div>
@@ -406,21 +531,18 @@ export function ImportCsvPanel() {
                   }
                 >
                   {(Object.keys(AMOUNT_MODE_LABELS) as AmountMode[]).map(
-                    (m) => (
-                      <option key={m} value={m}>
-                        {AMOUNT_MODE_LABELS[m]}
+                    (mode) => (
+                      <option key={mode} value={mode}>
+                        {AMOUNT_MODE_LABELS[mode]}
                       </option>
                     ),
                   )}
                 </select>
-                <p className="mt-1.5 text-xs text-ink-muted">
-                  Balance / running-total columns are ignored automatically.
-                </p>
               </div>
 
               {(mapping.amountMode === "signed" ||
                 mapping.amountMode === "expense_only") && (
-                <div>
+                <div className="sm:col-span-2">
                   <label className="label" htmlFor="map-amount">
                     Amount column
                   </label>
@@ -443,7 +565,7 @@ export function ImportCsvPanel() {
                 <>
                   <div>
                     <label className="label" htmlFor="map-debit">
-                      Debit / withdrawal
+                      Debit column
                     </label>
                     <select
                       id="map-debit"
@@ -460,7 +582,7 @@ export function ImportCsvPanel() {
                   </div>
                   <div>
                     <label className="label" htmlFor="map-credit">
-                      Credit / deposit
+                      Credit column
                     </label>
                     <select
                       id="map-credit"
@@ -516,36 +638,23 @@ export function ImportCsvPanel() {
                   </div>
                 </>
               )}
-
-              <div className="sm:col-span-2">
-                <label className="label" htmlFor="map-account">
-                  Account for these rows
-                </label>
-                <select
-                  id="map-account"
-                  className="select"
-                  value={accountId}
-                  onChange={(e) => setAccountId(e.target.value)}
-                  required
-                >
-                  <option value="">Select account…</option>
-                  {activeAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             <div className="mt-6 flex flex-wrap gap-3">
-              <button type="button" className="btn btn-ghost" onClick={reset}>
-                Cancel
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  clearFiles();
+                  setStep("upload");
+                }}
+              >
+                Back
               </button>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!accountId || allNormalized.length === 0}
+                disabled={allNormalized.length === 0}
                 onClick={() => setStep("preview")}
               >
                 Review {allNormalized.length} rows
@@ -568,6 +677,14 @@ export function ImportCsvPanel() {
               <div>
                 <h2 className="font-display text-xl text-navy">Review</h2>
                 <p className="text-sm text-ink-muted">
+                  {selectedAccount && (
+                    <>
+                      <span className="font-semibold text-navy">
+                        {selectedAccount.name}
+                      </span>
+                      {" · "}
+                    </>
+                  )}
                   <span className="font-semibold text-navy">
                     {newToImport.length} new
                   </span>
@@ -597,105 +714,103 @@ export function ImportCsvPanel() {
                 <thead className="bg-paper-deep/60 text-ink-muted">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Status</th>
+                    <th className="px-4 py-3 font-semibold">Date</th>
+                    <th className="px-4 py-3 font-semibold">Description</th>
                     {showSourceFile && (
                       <th className="px-4 py-3 font-semibold">File</th>
                     )}
-                    <th className="px-4 py-3 font-semibold">Date</th>
-                    <th className="px-4 py-3 font-semibold">Description</th>
                     <th className="px-4 py-3 font-semibold">Note</th>
-                    <th className="px-4 py-3 font-semibold text-right">Income</th>
-                    <th className="px-4 py-3 font-semibold text-right">
+                    <th className="px-4 py-3 text-right font-semibold">
+                      Income
+                    </th>
+                    <th className="px-4 py-3 text-right font-semibold">
                       Expense
                     </th>
-                    <th className="px-4 py-3 font-semibold text-right">
+                    <th className="px-4 py-3 font-semibold">
                       <span className="sr-only">Remove</span>
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {included.length === 0 && (
-                    <tr>
-                      <td
-                        colSpan={showSourceFile ? 8 : 7}
-                        className="px-4 py-12 text-center text-ink-muted"
-                      >
-                        All rows removed. Restore some to continue.
-                      </td>
-                    </tr>
-                  )}
                   {included.map((row) => {
-                    const isNew =
-                      !row.alreadyImported && !row.duplicateInFile;
+                    const muted =
+                      row.alreadyImported || row.duplicateInFile;
                     return (
                       <tr
                         key={row.sourceIndex}
                         className={`border-t border-line ${
-                          isNew ? "" : "bg-paper-deep/25 text-ink-muted"
+                          muted ? "bg-paper-deep/30 text-ink-muted" : ""
                         }`}
                       >
-                        <td className="px-4 py-2.5 whitespace-nowrap align-top">
+                        <td className="px-4 py-2.5 text-xs font-semibold">
                           {row.alreadyImported ? (
-                            <span className="text-xs font-semibold text-ink-muted">
+                            <span className="text-ink-muted">
                               Already imported
                             </span>
                           ) : row.duplicateInFile ? (
-                            <span className="text-xs font-semibold text-amber">
-                              Duplicate in batch
-                            </span>
+                            <span className="text-amber">Duplicate in batch</span>
                           ) : (
-                            <span className="text-xs font-semibold text-success">
-                              New
-                            </span>
+                            <span className="text-success">New</span>
                           )}
                         </td>
-                        {showSourceFile && (
-                          <td className="px-4 py-2.5 max-w-[8rem] align-top text-xs text-ink-muted">
-                            <span className="line-clamp-2" title={row.sourceFile}>
-                              {row.sourceFile}
-                            </span>
-                          </td>
-                        )}
-                        <td className="px-4 py-2.5 whitespace-nowrap align-top">
+                        <td className="px-4 py-2.5 whitespace-nowrap">
                           {formatDate(row.date)}
                         </td>
-                        <td className="px-4 py-2.5 max-w-[14rem] align-top font-medium">
-                          <span className="line-clamp-2">{row.description}</span>
+                        <td
+                          className={`px-4 py-2.5 ${
+                            muted ? "" : "font-semibold text-ink"
+                          }`}
+                        >
+                          {row.description}
                         </td>
-                        <td className="px-4 py-2 align-top">
-                          {isNew ? (
+                        {showSourceFile && (
+                          <td className="px-4 py-2.5 text-xs text-ink-muted">
+                            {row.sourceFile}
+                          </td>
+                        )}
+                        <td className="px-4 py-2.5">
+                          {row.alreadyImported || row.duplicateInFile ? (
+                            <span className="text-ink-muted">—</span>
+                          ) : (
                             <input
-                              className="input !py-1.5 text-sm"
+                              className="input !mt-0 !py-1 text-xs"
                               placeholder="Add a note…"
-                              value={row.note ?? ""}
+                              value={notes[row.sourceIndex] ?? ""}
                               onChange={(e) =>
                                 setNote(row.sourceIndex, e.target.value)
                               }
-                              aria-label={`Note for ${row.description}`}
                             />
-                          ) : (
-                            <span className="text-xs">—</span>
                           )}
                         </td>
                         <td
-                          className={`px-4 py-2.5 text-right tabular-nums align-top ${
-                            isNew ? "text-success" : ""
+                          className={`px-4 py-2.5 text-right tabular-nums ${
+                            muted
+                              ? ""
+                              : row.income
+                                ? "font-semibold text-success"
+                                : "text-ink-muted"
                           }`}
                         >
                           {row.income ? formatMoney(row.income) : "—"}
                         </td>
-                        <td className="px-4 py-2.5 text-right tabular-nums align-top">
+                        <td
+                          className={`px-4 py-2.5 text-right tabular-nums ${
+                            muted ? "" : row.expense ? "font-semibold" : "text-ink-muted"
+                          }`}
+                        >
                           {row.expense ? formatMoney(row.expense) : "—"}
                         </td>
-                        <td className="px-4 py-2.5 text-right align-top">
-                          <button
-                            type="button"
-                            className="inline-flex rounded-md p-1.5 text-ink-muted hover:bg-red-50 hover:text-danger"
-                            onClick={() => removeRow(row.sourceIndex)}
-                            aria-label={`Remove ${row.description}`}
-                            title="Remove row"
-                          >
-                            <X size={16} />
-                          </button>
+                        <td className="px-4 py-2.5">
+                          {!row.alreadyImported && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost !px-2 !py-1 text-ink-muted"
+                              onClick={() => removeRow(row.sourceIndex)}
+                              title="Remove from import"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -731,7 +846,9 @@ export function ImportCsvPanel() {
       {step === "done" && result && (
         <div className="surface rounded-2xl p-8 text-center animate-rise">
           <CheckCircle2 className="mx-auto text-success" size={40} />
-          <h2 className="font-display mt-4 text-2xl text-navy">Import complete</h2>
+          <h2 className="font-display mt-4 text-2xl text-navy">
+            Import complete
+          </h2>
           <p className="mt-2 text-ink-muted">
             Added {result.imported} transactions
             {result.skipped > 0
@@ -740,11 +857,21 @@ export function ImportCsvPanel() {
             .
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <Link href="/app/transactions?uncategorized=1" className="btn btn-primary">
+            <Link
+              href="/app/transactions?uncategorized=1"
+              className="btn btn-primary"
+            >
               Categorize them
             </Link>
-            <button type="button" className="btn btn-ghost" onClick={reset}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={importAnother}
+            >
               Import another file
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={reset}>
+              Start over
             </button>
           </div>
         </div>

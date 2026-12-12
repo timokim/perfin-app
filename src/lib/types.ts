@@ -54,6 +54,8 @@ export interface Account {
   color: string;
   /** Free-text notes (account number hints, purpose, etc.). */
   note: string;
+  /** Last CSV column mapping used for this account (for autofill on re-import). */
+  lastImportMapping?: ColumnMapping | null;
   archived?: boolean;
   createdAt: Date;
 }
