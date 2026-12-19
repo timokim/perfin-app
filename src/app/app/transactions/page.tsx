@@ -13,18 +13,23 @@ import {
   updateTransactionCategory,
   updateTransactionNote,
 } from "@/lib/firebase/data";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, toDateInputValue } from "@/lib/format";
 import {
   buildSuggestionIndex,
   suggestionFromIndex,
 } from "@/lib/categorize/suggest";
+import {
+  buildTransactionExportRows,
+  downloadCsv,
+  transactionsToCsv,
+} from "@/lib/csv/export";
 import { useUndo } from "@/lib/undo-context";
 import { CategoryPicker } from "@/components/CategoryPicker";
 import {
   isSystemCategory,
   sortCategoriesForPicker,
 } from "@/lib/types";
-import { Sparkles, Trash2 } from "lucide-react";
+import { Download, Sparkles, Trash2 } from "lucide-react";
 
 /** How many rows to mount initially / per “load more”. */
 const PAGE_SIZE = 75;
@@ -97,7 +102,14 @@ function NoteEditor({
 
 function TransactionsInner() {
   const { user } = useAuth();
-  const { transactions, activeAccounts, activeCategories, loading } = useData();
+  const {
+    transactions,
+    accounts,
+    categories,
+    activeAccounts,
+    activeCategories,
+    loading,
+  } = useData();
   const { showUndo } = useUndo();
   const searchParams = useSearchParams();
   const [uncategorizedOnly, setUncategorizedOnly] = useState(
@@ -322,17 +334,51 @@ function TransactionsInner() {
     }
   }
 
+  function exportCsv(scope: "filtered" | "all") {
+    const source = scope === "filtered" ? filtered : transactions;
+    const rows = buildTransactionExportRows(source, accounts, categories);
+    const csv = transactionsToCsv(rows);
+    const stamp = toDateInputValue(new Date());
+    const suffix = scope === "filtered" ? "filtered" : "all";
+    downloadCsv(`outlay-transactions-${suffix}-${stamp}.csv`, csv);
+  }
+
   if (loading) {
     return <p className="text-ink-muted">Loading transactions…</p>;
   }
 
   return (
     <div className="space-y-6">
-      <div className="animate-rise">
-        <h1 className="font-display text-3xl text-navy">Transactions</h1>
-        <p className="mt-1 text-ink-muted">
-          Assign categories, add notes, or select rows to bulk-assign or delete.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3 animate-rise">
+        <div>
+          <h1 className="font-display text-3xl text-navy">Transactions</h1>
+          <p className="mt-1 text-ink-muted">
+            Assign categories, add notes, or select rows to bulk-assign or
+            delete. Export CSV to audit budget vs dashboard.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn btn-ghost !py-2 text-sm"
+            disabled={filtered.length === 0}
+            onClick={() => exportCsv("filtered")}
+            title="Export rows matching the current filters"
+          >
+            <Download size={16} />
+            Export filtered
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary !py-2 text-sm"
+            disabled={transactions.length === 0}
+            onClick={() => exportCsv("all")}
+            title="Export every transaction"
+          >
+            <Download size={16} />
+            Export all
+          </button>
+        </div>
       </div>
 
       <div className="surface flex flex-wrap items-end gap-3 rounded-2xl p-4 animate-rise stagger-1">
