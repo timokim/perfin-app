@@ -114,8 +114,9 @@ export async function ensureUserSeeded(uid: string): Promise<void> {
     return;
   }
 
-  // Existing users: ensure dashboard specials exist (Ignore, Income).
-  const existing = new Set(
+  // Existing users: ensure dashboard specials exist (Ignore, Income), and
+  // backfill default budget buckets (e.g. Misc → discretionary) when missing.
+  const existingNames = new Set(
     catsSnap.docs.map((d) =>
       String(d.data().name ?? "")
         .trim()
@@ -127,11 +128,16 @@ export async function ensureUserSeeded(uid: string): Promise<void> {
     return key === "ignore" || key === "income";
   });
   const missing = required.filter(
-    (cat) => !existing.has(cat.name.trim().toLowerCase()),
+    (cat) => !existingNames.has(cat.name.trim().toLowerCase()),
   );
-  if (missing.length === 0) return;
+
+  const defaultsByName = new Map(
+    DEFAULT_CATEGORIES.map((cat) => [cat.name.trim().toLowerCase(), cat]),
+  );
 
   const batch = writeBatch(db);
+  let ops = 0;
+
   for (const cat of missing) {
     const ref = doc(collection(db, categoriesCol(uid)));
     batch.set(ref, {
@@ -139,7 +145,22 @@ export async function ensureUserSeeded(uid: string): Promise<void> {
       archived: false,
       createdAt: Timestamp.now(),
     });
+    ops += 1;
   }
+
+  for (const d of catsSnap.docs) {
+    const data = d.data();
+    const key = String(data.name ?? "")
+      .trim()
+      .toLowerCase();
+    const def = defaultsByName.get(key);
+    if (!def?.budgetBucket) continue;
+    if (isBudgetBucket(data.budgetBucket)) continue;
+    batch.update(d.ref, { budgetBucket: def.budgetBucket });
+    ops += 1;
+  }
+
+  if (ops === 0) return;
   await batch.commit();
 }
 

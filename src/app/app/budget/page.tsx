@@ -30,6 +30,10 @@ export default function BudgetPage() {
   }
 
   const discretionary = budget.split.find((s) => s.bucket === "discretionary");
+  const discretionaryDelta = discretionary
+    ? discretionary.target - discretionary.actual
+    : 0;
+  const underBudget = discretionaryDelta >= -0.005;
 
   return (
     <div className="space-y-8">
@@ -91,23 +95,33 @@ export default function BudgetPage() {
         {[
           {
             label: "Gross income",
+            hint: "Income category only",
             value: formatMoney(budget.grossIncome),
             tone: "text-success",
           },
           {
             label: "Living spent",
+            hint: "Expense − income in living buckets",
             value: formatMoney(budget.livingActual),
             tone: "text-navy",
           },
           {
-            label: "Remaining",
-            value: formatMoney(budget.remaining),
-            tone: budget.remaining >= 0 ? "text-success" : "text-danger",
+            label: "Discretionary spent",
+            hint:
+              discretionary != null
+                ? `of ${formatMoney(discretionary.target)} allowance`
+                : "Misc, Transport, etc.",
+            value: formatMoney(discretionary?.actual ?? 0),
+            tone: "text-navy",
           },
           {
-            label: "Discretionary (70%)",
-            value: formatMoney(discretionary?.target ?? 0),
-            tone: "text-navy",
+            label: underBudget ? "Under budget" : "Over budget",
+            hint:
+              discretionary != null
+                ? `${formatMoney(discretionary.actual)} spent · ${formatMoney(discretionary.target)} target`
+                : "vs discretionary allowance",
+            value: formatMoney(Math.abs(discretionaryDelta)),
+            tone: underBudget ? "text-success" : "text-danger",
           },
         ].map((card) => (
           <div key={card.label} className="surface rounded-2xl p-5">
@@ -115,6 +129,7 @@ export default function BudgetPage() {
             <p className={`font-display mt-2 text-3xl ${card.tone}`}>
               {card.value}
             </p>
+            <p className="mt-1 text-xs text-ink-muted">{card.hint}</p>
           </div>
         ))}
       </div>
@@ -199,8 +214,9 @@ export default function BudgetPage() {
       <section className="surface rounded-2xl p-5 sm:p-6 animate-rise stagger-3">
         <h2 className="font-display text-xl text-navy">Of the remaining</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          After giving targets and living spend: 30% save, 70% free use. “Room
-          left” is target minus actual categorized spend.
+          After giving targets and living spend: 30% save, 70% free use. Actual
+          is expense − income (Misc, Transport, etc.). Ignore is excluded.
+          “Room left” is target minus actual.
         </p>
         <div className="mt-5 overflow-x-auto">
           <table className="w-full min-w-[32rem] text-left text-sm">
