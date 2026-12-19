@@ -111,12 +111,14 @@ export function computeBudget(
 
   let grossIncome = 0;
   let firstIncomeDate: Date | null = null;
+  /** Net spend (expense − income) per budget bucket. Can be negative when refunds/interest exceed charges. */
   const paidByBucket = new Map<BudgetBucket, number>();
 
   for (const t of transactions) {
     if (t.date > asOf) continue;
     if (t.categoryId && ignoreCategoryIds.has(t.categoryId)) continue;
 
+    // Only the Income category feeds giving obligations (tithe, etc.).
     if (t.categoryId && incomeCategoryIds.has(t.categoryId)) {
       if (t.income > 0) {
         grossIncome += t.income;
@@ -128,8 +130,10 @@ export function computeBudget(
     }
 
     if (!t.categoryId) continue;
-    const bucket = bucketByCategoryId.get(t.categoryId);
-    if (!bucket) continue;
+    // Unmapped categories still count as discretionary so refunds/interest
+    // there reduce “spent” instead of disappearing from the budget.
+    const bucket =
+      bucketByCategoryId.get(t.categoryId) ?? ("discretionary" as BudgetBucket);
     const prev = paidByBucket.get(bucket) ?? 0;
     paidByBucket.set(bucket, prev + netSpend(t.expense, t.income));
   }
@@ -143,7 +147,8 @@ export function computeBudget(
       meta.kind === "weekly"
         ? config.weeklyOffering * weeks
         : grossIncome * (config[meta.pctKey!] ?? 0);
-    const paid = Math.max(0, paidByBucket.get(meta.bucket) ?? 0);
+    // Net of giving-bucket spend; refunds reduce “paid”.
+    const paid = paidByBucket.get(meta.bucket) ?? 0;
     return {
       bucket: meta.bucket,
       label: meta.label,
@@ -153,10 +158,11 @@ export function computeBudget(
     };
   });
 
+  // Living = expense − income (refunds/interest reduce spend; may go negative).
   const livingByBucket = {
-    living_mortgage: Math.max(0, paidByBucket.get("living_mortgage") ?? 0),
-    living_utility: Math.max(0, paidByBucket.get("living_utility") ?? 0),
-    living_food: Math.max(0, paidByBucket.get("living_food") ?? 0),
+    living_mortgage: paidByBucket.get("living_mortgage") ?? 0,
+    living_utility: paidByBucket.get("living_utility") ?? 0,
+    living_food: paidByBucket.get("living_food") ?? 0,
   };
   const livingActual =
     livingByBucket.living_mortgage +
@@ -201,7 +207,7 @@ export function computeBudget(
   const baseRemaining = Math.max(0, remaining);
   const split: SplitLine[] = splitDefs.map((def) => {
     const target = baseRemaining * def.pct;
-    const actual = Math.max(0, paidByBucket.get(def.bucket) ?? 0);
+    const actual = paidByBucket.get(def.bucket) ?? 0;
     return {
       bucket: def.bucket,
       label: def.label,

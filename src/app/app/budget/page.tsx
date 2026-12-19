@@ -171,8 +171,9 @@ export default function BudgetPage() {
       <section className="surface rounded-2xl p-5 sm:p-6 animate-rise stagger-3">
         <h2 className="font-display text-xl text-navy">생계유지 (Living)</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Actual net spend in living buckets. Higher living costs shrink what is
-          left for savings and discretionary use.
+          Net spend (expense − income) in living buckets — refunds and interest
+          in these categories reduce the total. Higher living costs shrink what
+          is left for savings and discretionary use.
         </p>
         <ul className="mt-5 space-y-3">
           {budget.livingLines.map((row) => (
