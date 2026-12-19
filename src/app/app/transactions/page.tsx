@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { useAuth } from "@/lib/auth-context";
@@ -15,7 +15,8 @@ import {
 } from "@/lib/firebase/data";
 import { formatDate, formatMoney } from "@/lib/format";
 import {
-  suggestCategoryForDescription,
+  buildSuggestionIndex,
+  suggestionFromIndex,
 } from "@/lib/categorize/suggest";
 import { useUndo } from "@/lib/undo-context";
 import { CategoryPicker } from "@/components/CategoryPicker";
@@ -24,6 +25,9 @@ import {
   sortCategoriesForPicker,
 } from "@/lib/types";
 import { Sparkles, Trash2 } from "lucide-react";
+
+/** How many rows to mount initially / per “load more”. */
+const PAGE_SIZE = 75;
 
 function CategorySuggestionButton({
   categoryName,
@@ -105,6 +109,8 @@ function TransactionsInner() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkCategory, setBulkCategory] = useState("");
   const [busy, setBusy] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const filtered = useMemo(() => {
     return transactions.filter((t) => {
@@ -133,6 +139,33 @@ function TransactionsInner() {
     query,
   ]);
 
+  // Reset window when filters change so we don't keep a huge DOM from a prior view.
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [uncategorizedOnly, accountFilter, categoryFilter, query]);
+
+  const visible = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount],
+  );
+  const hasMore = visibleCount < filtered.length;
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const node = loadMoreRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((n) => Math.min(n + PAGE_SIZE, filtered.length));
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, filtered.length, visibleCount]);
+
   const accountMap = useMemo(
     () => new Map(activeAccounts.map((a) => [a.id, a])),
     [activeAccounts],
@@ -148,18 +181,22 @@ function TransactionsInner() {
     [activeCategories],
   );
 
+  const suggestionIndex = useMemo(
+    () => buildSuggestionIndex(transactions),
+    [transactions],
+  );
+
   const suggestionById = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof suggestCategoryForDescription>>();
-    for (const t of filtered) {
-      const suggestion = suggestCategoryForDescription(
-        t.description,
-        transactions,
-        t.id,
-      );
-      if (suggestion) map.set(t.id, suggestion);
+    const map = new Map<string, NonNullable<ReturnType<typeof suggestionFromIndex>>>();
+    // Only score rows currently mounted — far-below folds wait until load-more.
+    for (const t of visible) {
+      const suggestion = suggestionFromIndex(t.description, suggestionIndex);
+      if (suggestion && suggestion.categoryId !== t.categoryId) {
+        map.set(t.id, suggestion);
+      }
     }
     return map;
-  }, [filtered, transactions]);
+  }, [visible, suggestionIndex]);
 
   const summary = useMemo(() => {
     if (filtered.length === 0) {
@@ -501,7 +538,7 @@ function TransactionsInner() {
                   </td>
                 </tr>
               )}
-              {filtered.map((t, index) => {
+              {visible.map((t, index) => {
                 const account = accountMap.get(t.accountId);
                 const suggestion = suggestionById.get(t.id);
                 const suggestedCategory = suggestion
@@ -587,7 +624,29 @@ function TransactionsInner() {
           </table>
         </div>
         <div className="border-t border-line px-4 py-3 text-xs text-ink-muted">
-          Showing {filtered.length} of {transactions.length} transactions
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Showing {visible.length} of {filtered.length} match
+              {filtered.length === 1 ? "" : "es"}
+              {filtered.length !== transactions.length
+                ? ` · ${transactions.length} total`
+                : ""}
+            </span>
+            {hasMore && (
+              <button
+                type="button"
+                className="btn btn-ghost !py-1.5 text-xs"
+                onClick={() =>
+                  setVisibleCount((n) =>
+                    Math.min(n + PAGE_SIZE, filtered.length),
+                  )
+                }
+              >
+                Load more
+              </button>
+            )}
+          </div>
+          {hasMore && <div ref={loadMoreRef} className="h-1" aria-hidden />}
         </div>
       </div>
     </div>
