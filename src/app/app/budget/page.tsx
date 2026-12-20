@@ -34,6 +34,8 @@ export default function BudgetPage() {
     ? discretionary.target - discretionary.actual
     : 0;
   const underBudget = discretionaryDelta >= -0.005;
+  const givingNetSpend = budget.obligations.reduce((sum, o) => sum + o.paid, 0);
+  const givingOwed = budget.obligationsOwedTotal;
 
   return (
     <div className="space-y-8">
@@ -91,7 +93,7 @@ export default function BudgetPage() {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 animate-rise stagger-2">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 animate-rise stagger-2">
         {[
           {
             label: "Gross income",
@@ -103,6 +105,12 @@ export default function BudgetPage() {
             label: "Living net spend",
             hint: "Expense − income in living buckets",
             value: formatMoney(budget.livingActual),
+            tone: "text-navy",
+          },
+          {
+            label: "Giving net spend",
+            hint: `of ${formatMoney(givingOwed)} owed`,
+            value: formatMoney(givingNetSpend),
             tone: "text-navy",
           },
           {
