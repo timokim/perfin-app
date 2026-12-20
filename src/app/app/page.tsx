@@ -1,31 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { DateRangePicker } from "@/components/DateRangePicker";
-import { useData } from "@/lib/data-context";
+import { useCallback, useMemo, useState } from "react";
 import {
-  currentMonthKey,
-  formatMoney,
-  monthKey,
-  rangeForPreset,
-  type DateRangeValue,
-} from "@/lib/format";
+  MonthlyStackChart,
+  monthAxisLabel,
+  type ChartSeries,
+  type MonthStack,
+} from "@/components/MonthlyStackChart";
+import { useData } from "@/lib/data-context";
+import { formatMoney, monthKey } from "@/lib/format";
 import { isSpecialCategoryName } from "@/lib/types";
-import { AlertCircle, Upload } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 
-export default function DashboardPage() {
+const INCOME_SERIES_ID = "__income__";
+
+export default function OverviewPage() {
   const { transactions, categories, accounts, loading } = useData();
-  const [range, setRange] = useState<DateRangeValue>(() =>
-    rangeForPreset(`month:${currentMonthKey()}`),
-  );
-
-  const monthOptions = useMemo(() => {
-    const keys = new Set<string>();
-    keys.add(currentMonthKey());
-    for (const tx of transactions) keys.add(monthKey(tx.date));
-    return Array.from(keys).sort().reverse();
-  }, [transactions]);
 
   const ignoreCategoryIds = useMemo(() => {
     const ids = new Set<string>();
@@ -43,96 +34,163 @@ export default function DashboardPage() {
     return ids;
   }, [categories]);
 
-  const stats = useMemo(() => {
-    const inRange = transactions.filter(
-      (t) =>
-        t.date >= range.start &&
-        t.date <= range.end &&
-        !(t.categoryId && ignoreCategoryIds.has(t.categoryId)),
-    );
-    let uncategorized = 0;
-    let income = 0;
-    let expense = 0;
-    // Per category net (expense − income/refunds). Uncategorized uses null key.
-    const byCategory = new Map<string | null, number>();
+  const { months, incomeSeries, expenseSeries, totals } = useMemo(() => {
+    const monthOrder = new Set<string>();
+    const incomeByMonth = new Map<string, number>();
+    /** month → categoryId|null → net spend */
+    const expenseByMonth = new Map<string, Map<string | null, number>>();
+    const expenseTotals = new Map<string | null, number>();
 
-    for (const t of inRange) {
-      if (!t.categoryId && t.expense > 0) uncategorized += 1;
+    for (const t of transactions) {
+      if (t.categoryId && ignoreCategoryIds.has(t.categoryId)) continue;
       if (t.expense === 0 && t.income === 0) continue;
 
-      // Only the Income category counts toward Income; refunds elsewhere
-      // reduce Expenses instead.
+      const mk = monthKey(t.date);
+      monthOrder.add(mk);
+
       if (t.categoryId && incomeCategoryIds.has(t.categoryId)) {
-        income += t.income;
+        if (t.income > 0) {
+          incomeByMonth.set(mk, (incomeByMonth.get(mk) ?? 0) + t.income);
+        }
         continue;
       }
 
       const net = t.expense - t.income;
       if (net === 0) continue;
-      expense += net;
+      let byCat = expenseByMonth.get(mk);
+      if (!byCat) {
+        byCat = new Map();
+        expenseByMonth.set(mk, byCat);
+      }
       const key = t.categoryId;
-      byCategory.set(key, (byCategory.get(key) ?? 0) + net);
+      byCat.set(key, (byCat.get(key) ?? 0) + net);
+      expenseTotals.set(key, (expenseTotals.get(key) ?? 0) + net);
     }
 
-    // Show every category except Income (and Ignore, already filtered out).
-    // Refunds / income-only non-Income buckets appear as negative spend.
-    const categoryRows = Array.from(byCategory.entries())
+    const sortedMonths = Array.from(monthOrder).sort();
+
+    const incomeSeries: ChartSeries[] = [
+      {
+        id: INCOME_SERIES_ID,
+        name: "Income",
+        color: "#2d6a4f",
+      },
+    ];
+
+    const expenseSeries: ChartSeries[] = Array.from(expenseTotals.entries())
       .filter(([, amount]) => amount !== 0)
-      .map(([id, amount]) => {
+      .sort((a, b) => b[1] - a[1])
+      .map(([id]) => {
         const cat = id ? categories.find((c) => c.id === id) : null;
         return {
-          id,
+          id: id ?? "__uncategorized__",
           name: cat?.name ?? "Uncategorized",
           color: cat?.color ?? "#9ca3af",
-          amount,
         };
-      })
-      .sort((a, b) => b.amount - a.amount);
+      });
 
-    const maxAbs =
-      categoryRows.reduce((m, row) => Math.max(m, Math.abs(row.amount)), 0) ||
-      1;
+    const months: MonthStack[] = sortedMonths.map((mk) => {
+      const values: Record<string, number> = {
+        [INCOME_SERIES_ID]: incomeByMonth.get(mk) ?? 0,
+      };
+      const byCat = expenseByMonth.get(mk);
+      if (byCat) {
+        for (const [id, amount] of byCat) {
+          values[id ?? "__uncategorized__"] = amount;
+        }
+      }
+      return {
+        month: mk,
+        label: monthAxisLabel(mk),
+        values,
+      };
+    });
+
+    let incomeTotal = 0;
+    let expenseTotal = 0;
+    for (const m of months) {
+      incomeTotal += m.values[INCOME_SERIES_ID] ?? 0;
+      for (const s of expenseSeries) {
+        expenseTotal += m.values[s.id] ?? 0;
+      }
+    }
 
     return {
-      income,
-      expense,
-      net: income - expense,
-      uncategorized,
-      count: inRange.length,
-      categoryRows,
-      maxAbs,
-      hasAccounts: accounts.some((a) => !a.archived),
+      months,
+      incomeSeries,
+      expenseSeries,
+      totals: {
+        income: incomeTotal,
+        expense: expenseTotal,
+        net: incomeTotal - expenseTotal,
+        hasAccounts: accounts.some((a) => !a.archived),
+      },
     };
-  }, [
-    transactions,
-    categories,
-    accounts,
-    range,
-    ignoreCategoryIds,
-    incomeCategoryIds,
-  ]);
+  }, [transactions, categories, accounts, ignoreCategoryIds, incomeCategoryIds]);
+
+  const [enabledIncome, setEnabledIncome] = useState<Set<string> | null>(null);
+  const [enabledExpense, setEnabledExpense] = useState<Set<string> | null>(
+    null,
+  );
+
+  const incomeEnabled = useMemo(() => {
+    if (enabledIncome) return enabledIncome;
+    return new Set(incomeSeries.map((s) => s.id));
+  }, [enabledIncome, incomeSeries]);
+
+  const expenseEnabled = useMemo(() => {
+    if (enabledExpense) return enabledExpense;
+    return new Set(expenseSeries.map((s) => s.id));
+  }, [enabledExpense, expenseSeries]);
+
+  const toggleIncome = useCallback((id: string) => {
+    setEnabledIncome((prev) => {
+      const base = prev ?? new Set(incomeSeries.map((s) => s.id));
+      const next = new Set(base);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, [incomeSeries]);
+
+  const isolateIncome = useCallback((id: string) => {
+    setEnabledIncome(new Set([id]));
+  }, []);
+
+  const toggleExpense = useCallback((id: string) => {
+    setEnabledExpense((prev) => {
+      const base = prev ?? new Set(expenseSeries.map((s) => s.id));
+      const next = new Set(base);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, [expenseSeries]);
+
+  const isolateExpense = useCallback((id: string) => {
+    setEnabledExpense(new Set([id]));
+  }, []);
 
   if (loading) {
-    return <p className="text-ink-muted animate-fade">Loading dashboard…</p>;
+    return <p className="text-ink-muted animate-fade">Loading overview…</p>;
   }
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 animate-rise">
-        <div>
-          <h1 className="font-display text-3xl text-navy">Dashboard</h1>
-          <p className="mt-1 text-ink-muted">
-            Spending by category for the range you pick.
-          </p>
-        </div>
-        <DateRangePicker
-          value={range}
-          onChange={setRange}
-          monthOptions={monthOptions}
-        />
+      <div className="animate-rise">
+        <h1 className="font-display text-3xl text-navy">Overview</h1>
+        <p className="mt-1 text-ink-muted">
+          Monthly cashflow at a glance. Income is the Income category only;
+          net spend is expense − income per category (refunds and credits
+          reduce the total). Ignore is excluded. For a custom date range, open{" "}
+          <Link href="/app/spend" className="font-semibold text-navy underline">
+            Spend
+          </Link>
+          .
+        </p>
       </div>
 
-      {!stats.hasAccounts && (
+      {!totals.hasAccounts && (
         <div className="surface flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5 animate-rise stagger-1">
           <div>
             <p className="font-semibold text-navy">Add an account first</p>
@@ -146,32 +204,40 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {stats.uncategorized > 0 && (
-        <Link
-          href="/app/transactions?uncategorized=1"
-          className="surface flex items-center gap-3 rounded-2xl p-4 transition hover:bg-white/80 animate-rise stagger-1"
-        >
-          <AlertCircle className="text-amber shrink-0" size={22} />
-          <div className="flex-1">
-            <p className="font-semibold text-navy">
-              Review {stats.uncategorized} uncategorized{" "}
-              {stats.uncategorized === 1 ? "transaction" : "transactions"}
-            </p>
-            <p className="text-sm text-ink-muted">
-              Assign categories so your dashboard stays accurate.
+      {months.length === 0 && totals.hasAccounts && (
+        <div className="surface flex items-start gap-3 rounded-2xl p-5 animate-rise stagger-1">
+          <AlertCircle className="mt-0.5 shrink-0 text-amber" size={22} />
+          <div>
+            <p className="font-semibold text-navy">No categorized activity yet</p>
+            <p className="mt-1 text-sm text-ink-muted">
+              Import transactions and assign categories to see monthly stacks.{" "}
+              <Link
+                href="/app/add"
+                className="font-semibold text-navy underline"
+              >
+                Add data
+              </Link>
             </p>
           </div>
-        </Link>
+        </div>
       )}
 
       <div className="grid gap-4 sm:grid-cols-3 animate-rise stagger-2">
         {[
-          { label: "Income", value: formatMoney(stats.income), tone: "text-success" },
-          { label: "Expenses", value: formatMoney(stats.expense), tone: "text-navy" },
           {
-            label: "Net",
-            value: formatMoney(stats.net),
-            tone: stats.net >= 0 ? "text-success" : "text-danger",
+            label: "Income (all months)",
+            value: formatMoney(totals.income),
+            tone: "text-success",
+          },
+          {
+            label: "Net spend",
+            value: formatMoney(totals.expense),
+            tone: "text-navy",
+          },
+          {
+            label: "Income − net spend",
+            value: formatMoney(totals.net),
+            tone: totals.net >= 0 ? "text-success" : "text-danger",
           },
         ].map((card) => (
           <div key={card.label} className="surface rounded-2xl p-5">
@@ -183,61 +249,35 @@ export default function DashboardPage() {
         ))}
       </div>
 
-      <section className="surface rounded-2xl p-5 sm:p-6 animate-rise stagger-3">
-        <div className="mb-5 flex items-center justify-between gap-3">
-          <h2 className="font-display text-xl text-navy">Spend by category</h2>
-          <Link href="/app/add" className="btn btn-ghost !py-2 text-sm">
-            <Upload size={16} />
-            Add
-          </Link>
-        </div>
+      <div className="space-y-6 animate-rise stagger-3">
+        <MonthlyStackChart
+          title="Income by month"
+          subtitle="Only transactions categorized as Income"
+          months={months}
+          series={incomeSeries}
+          enabled={incomeEnabled}
+          onToggle={toggleIncome}
+          onIsolate={isolateIncome}
+          onShowAll={() =>
+            setEnabledIncome(new Set(incomeSeries.map((s) => s.id)))
+          }
+          emptyLabel="No Income-category deposits yet"
+        />
 
-        {stats.categoryRows.length === 0 ? (
-          <p className="py-8 text-center text-ink-muted">
-            No activity in this range yet.{" "}
-            <Link href="/app/add" className="font-semibold text-navy underline">
-              Import a CSV
-            </Link>{" "}
-            to get started.
-          </p>
-        ) : (
-          <ul className="space-y-4">
-            {stats.categoryRows.map((row) => (
-              <li key={row.id ?? "uncategorized"}>
-                <div className="mb-1.5 flex items-center justify-between text-sm">
-                  <span className="flex items-center gap-2 font-semibold text-ink">
-                    <span
-                      className="inline-block h-2.5 w-2.5 rounded-full"
-                      style={{ background: row.color }}
-                    />
-                    {row.name}
-                  </span>
-                  <span
-                    className={`tabular-nums ${
-                      row.amount < 0 ? "text-success" : "text-ink-muted"
-                    }`}
-                  >
-                    {formatMoney(row.amount)}
-                  </span>
-                </div>
-                <div
-                  className={`flex h-2 overflow-hidden rounded-full bg-paper-deep ${
-                    row.amount < 0 ? "justify-end" : "justify-start"
-                  }`}
-                >
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{
-                      width: `${Math.max(4, (Math.abs(row.amount) / stats.maxAbs) * 100)}%`,
-                      background: row.color,
-                    }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+        <MonthlyStackChart
+          title="Net spend by month"
+          subtitle="Stacked by category · expense − income (refunds and credits lower the bar)"
+          months={months}
+          series={expenseSeries}
+          enabled={expenseEnabled}
+          onToggle={toggleExpense}
+          onIsolate={isolateExpense}
+          onShowAll={() =>
+            setEnabledExpense(new Set(expenseSeries.map((s) => s.id)))
+          }
+          emptyLabel="No net spend yet"
+        />
+      </div>
     </div>
   );
 }

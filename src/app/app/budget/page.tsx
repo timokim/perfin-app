@@ -100,13 +100,13 @@ export default function BudgetPage() {
             tone: "text-success",
           },
           {
-            label: "Living spent",
+            label: "Living net spend",
             hint: "Expense − income in living buckets",
             value: formatMoney(budget.livingActual),
             tone: "text-navy",
           },
           {
-            label: "Discretionary spent",
+            label: "Discretionary net spend",
             hint:
               discretionary != null
                 ? `of ${formatMoney(discretionary.target)} allowance`
@@ -118,7 +118,7 @@ export default function BudgetPage() {
             label: underBudget ? "Under budget" : "Over budget",
             hint:
               discretionary != null
-                ? `${formatMoney(discretionary.actual)} spent · ${formatMoney(discretionary.target)} target`
+                ? `${formatMoney(discretionary.actual)} net spend · ${formatMoney(discretionary.target)} target`
                 : "vs discretionary allowance",
             value: formatMoney(Math.abs(discretionaryDelta)),
             tone: underBudget ? "text-success" : "text-danger",
@@ -138,9 +138,9 @@ export default function BudgetPage() {
         <div className="surface rounded-2xl border border-amber/40 bg-amber/5 p-4 animate-rise stagger-2">
           <p className="font-semibold text-navy">Discretionary over target</p>
           <p className="mt-1 text-sm text-ink-muted">
-            You have spent {formatMoney(discretionary.actual)} of the{" "}
+            Net spend is {formatMoney(discretionary.actual)} of the{" "}
             {formatMoney(discretionary.target)} free-use allowance — consider
-            cutting non-essential spend.
+            cutting non-essential spending.
           </p>
         </div>
       )}
@@ -148,7 +148,7 @@ export default function BudgetPage() {
       <section className="surface rounded-2xl p-5 sm:p-6 animate-rise stagger-3">
         <h2 className="font-display text-xl text-navy">Giving obligations</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Owed from lifetime Income; paid from categorized spend in each bucket.
+          Owed from lifetime Income; paid is net spend in each giving bucket.
           Positive “still due” means you haven’t caught up yet.
         </p>
         <div className="mt-5 overflow-x-auto">
@@ -186,9 +186,9 @@ export default function BudgetPage() {
       <section className="surface rounded-2xl p-5 sm:p-6 animate-rise stagger-3">
         <h2 className="font-display text-xl text-navy">생계유지 (Living)</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Net spend (expense − income) in living buckets — refunds and interest
-          in these categories reduce the total. Higher living costs shrink what
-          is left for savings and discretionary use.
+          Net spend in living buckets (expense − income). Refunds and interest
+          in these categories reduce the total. Higher living net spend shrinks
+          what is left for savings and discretionary use.
         </p>
         <ul className="mt-5 space-y-3">
           {budget.livingLines.map((row) => (
@@ -203,7 +203,7 @@ export default function BudgetPage() {
             </li>
           ))}
           <li className="flex items-center justify-between gap-3 border-t border-line pt-3 text-sm">
-            <span className="font-semibold text-navy">Total living</span>
+            <span className="font-semibold text-navy">Total living net spend</span>
             <span className="font-display text-lg tabular-nums text-navy">
               {formatMoney(budget.livingActual)}
             </span>
@@ -214,9 +214,9 @@ export default function BudgetPage() {
       <section className="surface rounded-2xl p-5 sm:p-6 animate-rise stagger-3">
         <h2 className="font-display text-xl text-navy">Of the remaining</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          After giving targets and living spend: 30% save, 70% free use. Actual
-          is expense − income (Misc, Transport, etc.). Ignore is excluded.
-          “Room left” is target minus actual.
+          After giving targets and living net spend: 30% save, 70% free use.
+          Actual is net spend (expense − income) in Misc, Transport, etc.
+          Ignore is excluded. “Room left” is target minus actual.
         </p>
         <div className="mt-5 overflow-x-auto">
           <table className="w-full min-w-[32rem] text-left text-sm">

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import {
   LayoutDashboard,
+  CalendarRange,
   ArrowLeftRight,
   Plus,
   Settings,
@@ -15,7 +16,8 @@ import {
 import { useAuth } from "@/lib/auth-context";
 
 const NAV = [
-  { href: "/app", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/app", label: "Overview", icon: LayoutDashboard },
+  { href: "/app/spend", label: "Spend", icon: CalendarRange },
   { href: "/app/budget", label: "Budget", icon: PiggyBank },
   { href: "/app/assets", label: "Assets", icon: Landmark },
   { href: "/app/transactions", label: "Transactions", icon: ArrowLeftRight },

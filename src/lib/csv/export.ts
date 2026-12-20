@@ -31,7 +31,8 @@ export interface ExportTransactionRow {
   note: string;
   income: number;
   expense: number;
-  net: number;
+  /** expense − income (refunds/credits reduce spend). */
+  net_spend: number;
   account: string;
   category: string;
   budget_role: string;
@@ -57,7 +58,7 @@ export function buildTransactionExportRows(
         ? categoryMap.get(t.categoryId)
         : undefined;
       const role = budgetRole(t, category);
-      const net = t.expense - t.income;
+      const net_spend = t.expense - t.income;
       const ignored = role === "ignore";
       const incomeGross = role === "income_gross";
 
@@ -67,7 +68,7 @@ export function buildTransactionExportRows(
         note: t.note ?? "",
         income: t.income,
         expense: t.expense,
-        net,
+        net_spend,
         account: account?.name ?? t.accountId,
         category: category?.name ?? "",
         budget_role: role,
@@ -78,7 +79,7 @@ export function buildTransactionExportRows(
           ? "no"
           : incomeGross
             ? "income_only"
-            : "expense_net",
+            : "net_spend",
         counts_in_budget: ignored
           ? "no"
           : incomeGross
@@ -86,17 +87,17 @@ export function buildTransactionExportRows(
             : role === "uncategorized"
               ? "no"
               : role.startsWith("living_")
-                ? "living"
+                ? "living_net_spend"
                 : role === "unmapped_discretionary" || role === "discretionary"
-                  ? "discretionary"
+                  ? "discretionary_net_spend"
                   : role === "save"
-                    ? "save"
+                    ? "save_net_spend"
                     : role.startsWith("tithe") ||
                         role === "parents" ||
                         role === "god_giving" ||
                         role === "offering"
-                      ? "giving_paid"
-                      : "other_bucket",
+                      ? "giving_net_spend"
+                      : "other_bucket_net_spend",
         transaction_id: t.id,
       };
     });
@@ -109,7 +110,7 @@ export function transactionsToCsv(rows: ExportTransactionRow[]): string {
     "note",
     "income",
     "expense",
-    "net",
+    "net_spend",
     "account",
     "category",
     "budget_role",

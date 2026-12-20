@@ -354,7 +354,7 @@ function TransactionsInner() {
           <h1 className="font-display text-3xl text-navy">Transactions</h1>
           <p className="mt-1 text-ink-muted">
             Assign categories, add notes, or select rows to bulk-assign or
-            delete. Export CSV to audit budget vs dashboard.
+            delete. Export CSV to audit budget vs net spend.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
