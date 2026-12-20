@@ -102,15 +102,15 @@ export default function BudgetPage() {
             tone: "text-success",
           },
           {
-            label: "Living net spend",
-            hint: "Expense − income in living buckets",
-            value: formatMoney(budget.livingActual),
-            tone: "text-navy",
-          },
-          {
             label: "Giving net spend",
             hint: `of ${formatMoney(givingOwed)} owed`,
             value: formatMoney(givingNetSpend),
+            tone: "text-navy",
+          },
+          {
+            label: "Living net spend",
+            hint: "Expense − income in living buckets",
+            value: formatMoney(budget.livingActual),
             tone: "text-navy",
           },
           {
